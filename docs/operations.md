@@ -34,6 +34,21 @@ idempotent.
 6. Send a report through each notifier in `run.notify`, only when there is
    something new.
 
+## Notifications in the GUI
+
+Reports can be read on the Notifications tab of `shelfcat-gui` instead of being
+sent anywhere. It needs no token or network.
+
+```toml
+[notifiers.gui]
+plugin = "gui"
+
+[run]
+notify = ["gui"]
+```
+
+Answer its questions on the Review tab. Nothing pops up: open the GUI to look.
+
 ## Backup
 
 ```toml

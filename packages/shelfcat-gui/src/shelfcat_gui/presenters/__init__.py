@@ -2,6 +2,7 @@
 
 from .catalogue import CataloguePresenter
 from .locations import LocationsPresenter
+from .notifications import NotificationsPresenter
 from .photo import PhotoPresenter
 from .publish import PublishPresenter
 from .review import ReviewPresenter
@@ -13,6 +14,7 @@ SCREENS = {
     "catalogue": CataloguePresenter,
     "locations": LocationsPresenter,
     "publish": PublishPresenter,
+    "notifications": NotificationsPresenter,
 }
 
 __all__ = ["SCREENS", "ShellPresenter", *(p.__name__ for p in SCREENS.values())]

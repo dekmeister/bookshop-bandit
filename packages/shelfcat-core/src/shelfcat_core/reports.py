@@ -371,3 +371,20 @@ def list_reports(app: App) -> list[dict[str, Any]]:
         " WHERE ri.report_id = r.id) AS questions FROM reports r ORDER BY id DESC LIMIT 50"
     )
     return [dict(r) for r in rows]
+
+
+def show(app: App, report_id: str) -> dict[str, Any]:
+    """One report with its text and what has become of each question."""
+    row = app.db.one(
+        "SELECT id, channel, sent, subject, body FROM reports WHERE id = ?", (report_id,)
+    )
+    if not row:
+        raise NotFound(f"no report {report_id}")
+    questions = app.db.all(
+        "SELECT ri.number, ri.entity_id AS item_id, ri.question,"
+        " i.status IN ('pending', 'needs_input') AS open"
+        " FROM report_items ri JOIN ingest_items i ON i.id = ri.entity_id"
+        " WHERE ri.report_id = ? ORDER BY ri.number",
+        (report_id,),
+    )
+    return {**dict(row), "questions": [{**dict(q), "open": bool(q["open"])} for q in questions]}

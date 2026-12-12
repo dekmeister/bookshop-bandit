@@ -28,6 +28,7 @@ from .base import ALLOWED_TYPES, MAX_ATTACHMENT, Envelope
 register_builtin("shelfcat.feeds", "jmap", "shelfcat_core.feeds.jmap:JmapFeed")
 register_builtin("shelfcat.notifiers", "jmap", "shelfcat_core.feeds.jmap:JmapNotifier")
 register_builtin("shelfcat.notifiers", "file", "shelfcat_core.feeds.filenotify:FileNotifier")
+register_builtin("shelfcat.notifiers", "gui", "shelfcat_core.feeds.guinotify:GuiNotifier")
 
 MAX_FAILURES = 3
 _LABELS = {

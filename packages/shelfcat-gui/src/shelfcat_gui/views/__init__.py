@@ -2,6 +2,7 @@
 
 from .catalogue import CatalogueScreen
 from .locations import LocationsScreen
+from .notifications import NotificationsScreen
 from .photo import PhotoScreen
 from .publish import PublishScreen
 from .review import ReviewScreen
@@ -12,4 +13,5 @@ SCREENS = {
     "catalogue": ("&Catalogue", CatalogueScreen),
     "locations": ("&Locations", LocationsScreen),
     "publish": ("P&ublish preview", PublishScreen),
+    "notifications": ("&Notifications", NotificationsScreen),
 }

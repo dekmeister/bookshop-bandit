@@ -486,3 +486,29 @@ def test_publish_preview_never_pushes(app, gui, stocked, root, tmp_path):
     assert "changed since" in view.shown["show_summary"][0]
     screen.on_build()
     assert "Piranesi" not in view.shown["show_outputs"][0][0].added
+
+
+# -- notifications ---------------------------------------------------------------------------
+def test_gui_notifier_reports_are_listed_and_lead_to_review(app, gui):
+    from shelfcat_core import reports
+
+    app.config.data["notifiers"] = {"gui": {"plugin": "gui"}}
+    ingest(app, title="Piranesi", location="Lounge")
+    assert reports.send(app, "gui")["sent"]
+    screen, view = open_screen(gui, "notifications")
+    (row,), selected = view.shown["show_reports"]
+    assert row.id == selected and "1 question" in row.title
+    (question,) = view.shown["show_report"][0].questions
+    assert question.open and "Piranesi" in question.text
+    screen.on_open_question(question.item_id)
+    assert gui.view.screen == "review"
+    assert gui.screens["review"].current["id"] == question.item_id
+    staging.reject_item(app, question.item_id)
+    gui.activate("notifications")
+    (question,) = view.shown["show_report"][0].questions
+    assert not question.open and question.text.endswith("(answered)")
+
+
+def test_no_reports_yet(gui):
+    _, view = open_screen(gui, "notifications")
+    assert view.shown["show_reports"] == ([], None) and view.shown["show_report"] == (None,)

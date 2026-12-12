@@ -149,6 +149,14 @@ def register(app: typer.Typer) -> None:
             or "no reports",
         )
 
+    @rp.command("show")
+    def reports_show(report_id: str) -> None:
+        """One report: its text and which questions are still open."""
+        from shelfcat_core import reports
+
+        res = reports.show(get_app(), report_id)
+        emit({"report": res}, lambda d: f"Subject: {res['subject']}\n\n{res['body']}")
+
     @app.command("run")
     def run_cmd(no_notify: bool = typer.Option(False, "--no-notify")) -> None:
         """Batch run: feeds, mechanical work, LLM provider, publish preview, reports."""
