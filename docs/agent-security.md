@@ -23,7 +23,7 @@ Interactive sessions: allow only the commands the skills need.
     "allow": [
       "Bash(shelfcat context:*)", "Bash(shelfcat tasks:*)", "Bash(shelfcat vision prep:*)",
       "Bash(shelfcat stage:*)", "Bash(shelfcat audit:*)", "Bash(shelfcat search:*)",
-      "Bash(shelfcat locations list:*)"
+      "Bash(shelfcat locations list:*)", "Bash(shelfcat feeds process:*)"
     ]
   }
 }
