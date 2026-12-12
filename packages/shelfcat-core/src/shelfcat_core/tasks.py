@@ -136,6 +136,8 @@ def claim(
 
 
 def submit(app: App, task_id: str, output: Any, *, provider: str | None = None) -> dict[str, Any]:
+    from . import reports  # noqa: F401 - registers the parse_correction applier
+
     row = app.db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,))
     if not row:
         raise NotFound(f"no task {task_id}")

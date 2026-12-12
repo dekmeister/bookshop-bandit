@@ -1,0 +1,58 @@
+# Operations
+
+## Install (per host)
+
+```sh
+uv tool install --from ./packages/shelfcat 'shelfcat[vision]'   # or run from the repo with `uv run`
+shelfcat init --slug attic --instance ~/.local/share/shelfcat
+```
+
+## Timer (systemd user units)
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp deploy/systemd/shelfcat-run.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now shelfcat-run.timer
+loginctl enable-linger "$USER"     # run while logged out (asks for privileges)
+```
+
+`OnBootSec=5min`, `OnCalendar=weekly` and `Persistent=true` mean a host that
+was off or asleep catches up at the next boot. Every step of `shelfcat run` is
+idempotent.
+
+## What `run` does
+
+1. Process feeds (receipts make this exactly-once; unverified mail is
+   quarantined; mail for another instance is left alone and reported).
+2. Retry lookups left pending by a network failure.
+3. Let a non-interactive LLM provider work through the queue (the default
+   interactive provider leaves tasks for your next Claude Code session).
+4. Build the publish preview and diff; push only if `publish.auto = true`.
+5. Export JSON to `backup.export_path` if set (commit it to a per-instance git
+   repository for history).
+6. Send a report through each notifier in `run.notify`, only when there is
+   something new.
+
+## Backup
+
+```toml
+[backup]
+export_path = "backup/catalogue.json"
+```
+
+`shelfcat import json backup/catalogue.json --instance NEW_DIR` rebuilds the
+database. The photo store (`data/photos/`) belongs in the host's own backups.
+
+## Feeds (JMAP / Fastmail)
+
+1. Create an API token with mail scope only; put it in `secrets.toml`
+   (`[jmap] token = "…"`, mode 600) or `SHELFCAT_JMAP_TOKEN`.
+2. Add a Fastmail rule filing `books+attic@…` into `Books/attic`.
+3. Configure `[feeds.mail]` and `[notifiers.mail]` (see the JMAP plugin's
+   docstring in `shelfcat_core/feeds/jmap.py`) and `run.notify = ["mail"]`.
+4. `shelfcat feeds test mail` lists what would be processed, changing nothing.
+
+Message text is a convenience: ISBN lines, `@ Study/Case 2` to set the
+location, photos as attachments, anything else is read at the next session.
+Reply to a report with numbers: `1 yes, 2 skip, 3 hardback`.

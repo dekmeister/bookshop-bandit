@@ -50,6 +50,18 @@ Every command accepts `--json` (machine output on stdout, logs on stderr) and
 Config files are looked up in the instance directory first, then in
 `$SHELFCAT_CONFIG_DIR` (default `~/.config/shelfcat`).
 
+## Status
+
+MVP milestones done: **M1** core, **M4** staging/vision/LLM tasks, **M3**
+publish, **M5** feeds and notifications. Not yet: M6 GUI, M8 multi-instance
+extras (transfer, peers, link/unlink, more publishers and LLM providers),
+M7 audit, M2 barcode scanner sessions. The vision thresholds still need the
+labelled evaluation set (docs/vision-eval.md).
+
+Further docs: [operations](docs/operations.md), [publishing](docs/publishing.md),
+[profile](docs/profile.md), [agent security](docs/agent-security.md),
+[vision evaluation](docs/vision-eval.md), skill: [shelf-photo](skills/shelf-photo/SKILL.md).
+
 ## Development
 
 ```sh

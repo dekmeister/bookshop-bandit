@@ -114,3 +114,38 @@ what was decided. Items marked **question** need an owner decision.
   instance or works with different `ol_work_key`s. Editions with the same
   ISBN from several sources become one edition with per-source holdings.
 - **`instance fork`** uses SQLite's backup API (consistent with WAL).
+
+## M5: feeds and notifications
+
+- **Replies resolve staged items.** SC-15 says feed input only creates staged
+  items or LLM tasks, but SC-19 has people answer report questions by email.
+  Implemented: a reply from a verified sender, threaded to one of our reports,
+  can resolve (accept, reject, pick, set location/ISBN) only the staged items
+  that report asked about. It cannot create, edit or remove catalogue records.
+  Corrections to already-accepted records by email are not supported yet.
+  **question:** is that the intended boundary?
+- **Auto-accept applies to feed input too.** An ISBN line from a verified sender
+  with a known location is accepted by the normal rule; it still passes
+  through staging (`ingest_items`), so every copy traces to its message.
+  Set `[ingest] auto_accept = false` to stage everything.
+- **Exactly-once**: a receipt is written before any work; each derived item has
+  a stable `source_ref` (`feed:message#isbnN`, `#attN.K`, `#jsonN.K`) and is
+  skipped if present; tasks use dedupe keys; photos de-duplicate by SHA-256;
+  ack only after commit. A crash mid-message resumes on the next run. Three
+  failed runs quarantine the message.
+- **Unrouted mail** (plus-address for another slug, or no route with
+  `require_route = true`) is recorded, listed in reports and left in place.
+- **Sender verification (JMAP)**: DMARC `pass` in Authentication-Results, plus
+  the sender allow-list and plus-address token when configured.
+- **Report cadence**: a report is sent only when something changed since the
+  last one on that channel (new acceptances, errors, or a different set of
+  questions), so weekly runs don't repeat identical mail. "Since the last
+  report" is measured by event-log position, not wall-clock time.
+- **Machine messages**: a JSON attachment `{"schema": "shelfcat.stage-add/1",
+  "data": {…}}` is staged directly. Transfers (`shelfcat.transfer/1`) are M8.
+- **Notifiers**: `jmap` and a `file` notifier (writes reports to a folder; handy
+  for local runs or a Syncthing folder).
+- **`shelfcat run`** also writes the JSON backup when `backup.export_path` is
+  set; committing it to git is left to the operator.
+- **Extra commands**: `reports preview`, `reports list`, `stage retry`,
+  `tasks show`, `instance rename`, `tags value add`.

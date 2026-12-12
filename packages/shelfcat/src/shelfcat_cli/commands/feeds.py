@@ -1,0 +1,117 @@
+"""Feeds, notifications, reports and the batch run (M5)."""
+
+from __future__ import annotations
+
+import json
+from typing import Optional
+
+import typer
+
+from ..output import emit, get_app
+
+
+def register(app: typer.Typer) -> None:
+    fd = typer.Typer(help="Asynchronous input feeds.", no_args_is_help=True)
+    app.add_typer(fd, name="feeds")
+
+    @fd.command("list")
+    def feeds_list() -> None:
+        """List configured feeds and notifiers."""
+        from shelfcat_core.feeds import feed_configs
+        from shelfcat_core.plugins import available
+
+        a = get_app()
+        feeds = [
+            {"name": n, "plugin": c.get("plugin", n)} for n, c in sorted(feed_configs(a).items())
+        ]
+        notifiers = [
+            {"name": n, "plugin": c.get("plugin", n)}
+            for n, c in sorted((a.config.get("notifiers") or {}).items())
+        ]
+        emit(
+            {
+                "feeds": feeds,
+                "notifiers": notifiers,
+                "plugins": {
+                    "feeds": sorted(available("shelfcat.feeds")),
+                    "notifiers": sorted(available("shelfcat.notifiers")),
+                },
+            },
+            lambda d: "feeds: "
+            + (", ".join(f"{f['name']} ({f['plugin']})" for f in feeds) or "none")
+            + "\nnotifiers: "
+            + (", ".join(f"{n['name']} ({n['plugin']})" for n in notifiers) or "none"),
+        )
+
+    @fd.command("process")
+    def feeds_process(
+        feed: Optional[str] = typer.Option(None, "--feed"),
+        dry_run: bool = typer.Option(
+            False, "--dry-run", help="Fetch and classify; change nothing."
+        ),
+    ) -> None:
+        """Fetch messages and turn them into staged items and LLM tasks."""
+        from shelfcat_core.feeds import process
+
+        res = process(get_app(), feed, dry_run=dry_run)
+        emit(
+            res,
+            lambda d: "\n".join(
+                f"{f['feed']}: processed {f['processed']}, quarantined {f['quarantined']}, unrouted {f['unrouted']}, "
+                f"failed {f['failed']}, already seen {f['skipped']}"
+                for f in d["feeds"]
+            )
+            or "no feeds configured",
+        )
+
+    @fd.command("test")
+    def feeds_test(name: str) -> None:
+        """Connect to a feed and list what it would process (no changes)."""
+        from shelfcat_core.feeds import process
+
+        res = process(get_app(), name, dry_run=True)
+        emit(res, lambda d: json.dumps(d["feeds"][0].get("plan", []), indent=2))
+
+    nt = typer.Typer(help="Outbound notifications.", no_args_is_help=True)
+    app.add_typer(nt, name="notify")
+
+    @nt.command("test")
+    def notify_test(name: str) -> None:
+        """Send the current report through a notifier, even if nothing is new."""
+        from shelfcat_core import reports
+
+        res = reports.send(get_app(), name, force=True)
+        emit(res, f"sent '{res.get('subject')}' via {name}")
+
+    rp = typer.Typer(help="Reports people can answer.", no_args_is_help=True)
+    app.add_typer(rp, name="reports")
+
+    @rp.command("preview")
+    def reports_preview() -> None:
+        """Show the report the next run would send (nothing is recorded)."""
+        from shelfcat_core import reports
+
+        data = reports.build(get_app())
+        emit(data, lambda d: f"Subject: {d['subject']}\n\n{d['body']}")
+
+    @rp.command("list")
+    def reports_list() -> None:
+        """Recent reports."""
+        from shelfcat_core import reports
+
+        rows = reports.list_reports(get_app())
+        emit(
+            {"reports": rows},
+            lambda d: "\n".join(
+                f"{r['sent'] or 'unsent'}  {r['channel']}  {r['subject']}" for r in rows
+            )
+            or "no reports",
+        )
+
+    @app.command("run")
+    def run_cmd(no_notify: bool = typer.Option(False, "--no-notify")) -> None:
+        """Batch run: feeds, mechanical work, LLM provider, publish preview, reports."""
+        from shelfcat_core.run import run
+
+        res = run(get_app(), notify=not no_notify)
+        emit(res, lambda d: json.dumps(d, indent=2, default=str), code=1 if res["errors"] else 0)
