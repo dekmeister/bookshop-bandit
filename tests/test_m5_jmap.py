@@ -23,6 +23,8 @@ BOXES = [
 
 
 class FakeJmap:
+    max_query = 500  # a server may return fewer ids than the limit asked for
+
     def __init__(self):
         self.emails: dict[str, dict] = {}
         self.blobs: dict[str, bytes] = {}
@@ -87,10 +89,12 @@ class FakeJmap:
 
     def Email_query(self, args, results):
         box = args["filter"]["inMailbox"]
-        return {"ids": [j for j, e in self.emails.items() if box in e["mailboxIds"]]}
+        ids = [j for j, e in self.emails.items() if box in e["mailboxIds"]]
+        start = args.get("position", 0)
+        return {"ids": ids[start : start + min(args["limit"], self.max_query)], "position": start}
 
     def Email_get(self, args, results):
-        ids = results[args["#ids"]["resultOf"]][1]["ids"]
+        ids = args["ids"] if "ids" in args else results[args["#ids"]["resultOf"]][1]["ids"]
         return {"list": [self.emails[i] for i in ids]}
 
     def Email_set(self, args, results):
@@ -169,6 +173,29 @@ def test_fetch_process_and_move(japp):
     assert japp.db.scalar("SELECT count(*) FROM copies") == 2
     again = process(japp)["feeds"][0]
     assert again["processed"] == 0 and again["skipped"] == 1  # e3 seen, still unrouted
+
+
+@pytest.mark.parametrize("max_query", [500, 40])
+def test_new_mail_found_behind_a_full_page_of_handled_mail(japp, max_query):
+    """Handled mail stays in the feed mailbox when no other mailboxes are configured."""
+    s = japp.server
+    s.max_query = max_query
+    del japp.config.data["feeds"]["mail"]["processed_mailbox"]
+    del japp.config.data["feeds"]["mail"]["quarantine_mailbox"]
+    for n in range(100):
+        s.add(f"old{n}", "", dmarc="fail")
+    process(japp)
+    s.add("new", "9780261102217")
+    assert process(japp)["feeds"][0]["processed"] == 1
+    assert japp.db.scalar("SELECT count(*) FROM copies") == 1
+
+
+def test_moving_mail_while_paging_skips_nothing(japp):
+    s = japp.server
+    for n in range(250):
+        s.add(f"e{n}", "", dmarc="fail")
+    assert process(japp)["feeds"][0]["quarantined"] == 250
+    assert all(e["mailboxIds"] == {"mb-q": True} for e in s.emails.values())
 
 
 def test_notifier_and_threaded_reply(japp):

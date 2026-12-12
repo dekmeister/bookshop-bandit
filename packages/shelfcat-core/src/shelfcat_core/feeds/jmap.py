@@ -43,6 +43,21 @@ SESSION_URL = "https://api.fastmail.com/jmap/session"
 CORE = "urn:ietf:params:jmap:core"
 MAIL = "urn:ietf:params:jmap:mail"
 SUBMISSION = "urn:ietf:params:jmap:submission"
+PAGE = 100
+PROPERTIES = [
+    "id",
+    "messageId",
+    "inReplyTo",
+    "references",
+    "from",
+    "to",
+    "subject",
+    "receivedAt",
+    "header:Authentication-Results:asText:all",
+    "textBody",
+    "bodyValues",
+    "attachments",
+]
 
 
 class JmapClient:
@@ -177,47 +192,38 @@ class JmapFeed:
         inbox = self._box("mailbox")
         if not inbox:
             raise UsageError(f"feed {self.name}: set mailbox")
-        acct = self.client.account
-        res = self.client.call(
-            [
-                [
-                    "Email/query",
-                    {
-                        "accountId": acct,
-                        "filter": {"inMailbox": inbox},
-                        "sort": [{"property": "receivedAt", "isAscending": True}],
-                        "limit": 100,
-                    },
-                    "q",
-                ],
-                [
-                    "Email/get",
-                    {
-                        "accountId": acct,
-                        "#ids": {"resultOf": "q", "name": "Email/query", "path": "/ids"},
-                        "properties": [
-                            "id",
-                            "messageId",
-                            "inReplyTo",
-                            "references",
-                            "from",
-                            "to",
-                            "subject",
-                            "receivedAt",
-                            "header:Authentication-Results:asText:all",
-                            "textBody",
-                            "bodyValues",
-                            "attachments",
-                        ],
-                        "fetchTextBodyValues": True,
-                        "maxBodyValueBytes": 200000,
-                    },
-                    "g",
-                ],
-            ]
-        )
-        for email in res[1][1]["list"]:
-            yield self._envelope(email)
+        # Every id first: acking moves mail out of the mailbox, which would shift later pages.
+        # The cursor is not needed, because receipts already say what has been handled.
+        ids = self._message_ids(inbox)
+        for n in range(0, len(ids), PAGE):
+            for email in self._get(ids[n : n + PAGE]):
+                yield self._envelope(email)
+
+    def _message_ids(self, box: str) -> list[str]:
+        """Every message in a mailbox, oldest first. The server may return short pages."""
+        ids: list[str] = []
+        while True:
+            args = {
+                "accountId": self.client.account,
+                "filter": {"inMailbox": box},
+                "sort": [{"property": "receivedAt", "isAscending": True}],
+                "position": len(ids),
+                "limit": PAGE,
+            }
+            page = self.client.call([["Email/query", args, "q"]])[0][1]["ids"]
+            if not page:
+                return list(dict.fromkeys(ids))
+            ids += page
+
+    def _get(self, ids: list[str]) -> list[dict[str, Any]]:
+        args = {
+            "accountId": self.client.account,
+            "ids": ids,
+            "properties": PROPERTIES,
+            "fetchTextBodyValues": True,
+            "maxBodyValueBytes": 200000,
+        }
+        return self.client.call([["Email/get", args, "g"]])[0][1]["list"]
 
     def _envelope(self, e: dict[str, Any]) -> Envelope:
         sender = ((e.get("from") or [{}])[0].get("email") or "").lower()
