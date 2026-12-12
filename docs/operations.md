@@ -3,7 +3,7 @@
 ## Install (per host)
 
 ```sh
-uv tool install --from ./packages/shelfcat 'shelfcat[vision]'   # or run from the repo with `uv run`
+uv tool install './packages/shelfcat[vision]'   # or run from the repo with `uv run`
 shelfcat init --slug attic --instance ~/.local/share/shelfcat
 ```
 
