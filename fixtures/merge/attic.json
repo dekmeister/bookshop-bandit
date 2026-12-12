@@ -1,0 +1,208 @@
+{
+ "counts": {
+  "editions": 4,
+  "works": 4
+ },
+ "instance": {
+  "built_at": "2026-12-10T00:00:00Z",
+  "display_name": "Attic",
+  "generator_version": "0.1.0",
+  "id": "01a26c4f-6bad-71df-af43-9c79f25529bb",
+  "normaliser_version": "1.0.0",
+  "schema_version": "1.0.0",
+  "slug": "attic"
+ },
+ "schema_version": "1.0.0",
+ "works": [
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bb7-7312-80d0-d269e981553b",
+     "match_key": "j smith",
+     "name": "J. Smith",
+     "ol_author_key": null,
+     "position": 0,
+     "role": "author",
+     "sort_name": "Smith, J.",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": null,
+     "id": "01a26c4f-6bb8-72c1-b265-cd0d3327cafb",
+     "isbn10": null,
+     "isbn13": null,
+     "language": null,
+     "pages": null,
+     "publishers": [],
+     "year": 1950
+    }
+   ],
+   "first_published_year": 1950,
+   "id": "01a26c4f-6bb7-7311-9540-7cad06b86c5a",
+   "language": null,
+   "match_keys": {
+    "isbn13": [],
+    "title_author": "local history|j smith"
+   },
+   "ol_work_key": null,
+   "series": null,
+   "subtitle": null,
+   "title": "A Local History",
+   "wikidata_qid": null
+  },
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bb5-7397-b9ff-c11c22f394be",
+     "match_key": "david mitchell",
+     "name": "David Mitchell",
+     "ol_author_key": "OL1388036A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Mitchell, David",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Paperback",
+     "id": "01a26c4f-6bb5-739a-83e1-2441299ea02c",
+     "isbn10": "0340822783",
+     "isbn13": "9780340822784",
+     "language": null,
+     "pages": null,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bb5-739b-9665-b9c18f7ca1fc",
+       "match_key": "sceptre",
+       "name": "Sceptre",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2004
+    }
+   ],
+   "first_published_year": 2004,
+   "id": "01a26c4f-6bb5-7396-8d08-51be9551173a",
+   "language": null,
+   "match_keys": {
+    "isbn13": [
+     "9780340822784"
+    ],
+    "title_author": "cloud atlas|david mitchell"
+   },
+   "ol_work_key": "OL15315838W",
+   "series": null,
+   "subtitle": null,
+   "title": "Cloud Atlas",
+   "wikidata_qid": null
+  },
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bb3-73f7-910a-24a3cfbc01fd",
+     "match_key": "susanna clarke",
+     "name": "Susanna Clarke",
+     "ol_author_key": "OL1391085A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Clarke, Susanna",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Hardcover",
+     "id": "01a26c4f-6bb3-73fa-8963-7deb60b69b48",
+     "isbn10": "1526622424",
+     "isbn13": "9781526622426",
+     "language": "eng",
+     "pages": 272,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bb3-73fb-9282-ce1b77ccf298",
+       "match_key": "bloomsbury",
+       "name": "Bloomsbury Publishing",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2020
+    }
+   ],
+   "first_published_year": 2020,
+   "id": "01a26c4f-6bb3-73f6-a328-5e3dc3699bec",
+   "language": "eng",
+   "match_keys": {
+    "isbn13": [
+     "9781526622426"
+    ],
+    "title_author": "piranesi|susanna clarke"
+   },
+   "ol_work_key": "OL20893680W",
+   "series": null,
+   "subtitle": null,
+   "title": "Piranesi",
+   "wikidata_qid": null
+  },
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bb4-71d5-b0e7-f72365b86491",
+     "match_key": "j r r tolkien",
+     "name": "J.R.R. Tolkien",
+     "ol_author_key": "OL26320A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Tolkien, J.R.R.",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Paperback",
+     "id": "01a26c4f-6bb4-71d8-a8b5-4ee09c1f6780",
+     "isbn10": "0261102214",
+     "isbn13": "9780261102217",
+     "language": "eng",
+     "pages": null,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bb4-71d9-8a6e-1bff936cda74",
+       "match_key": "harpercollins",
+       "name": "HarperCollins",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 1995
+    }
+   ],
+   "first_published_year": 1937,
+   "id": "01a26c4f-6bb4-71d4-b6a2-2913e93f13d4",
+   "language": "eng",
+   "match_keys": {
+    "isbn13": [
+     "9780261102217"
+    ],
+    "title_author": "hobbit|j r r tolkien"
+   },
+   "ol_work_key": "OL262758W",
+   "series": null,
+   "subtitle": null,
+   "title": "The Hobbit",
+   "wikidata_qid": null
+  }
+ ]
+}

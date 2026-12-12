@@ -1,0 +1,408 @@
+{
+ "report": {
+  "conflicts": [
+   {
+    "ol_work_keys": [
+     "OL15315838W",
+     "OL99999W"
+    ],
+    "resolution": "ISBN wins",
+    "type": "isbn_vs_ol_work_key"
+   },
+   {
+    "field": "first_published_year",
+    "title": "A Local History",
+    "type": "field",
+    "values": {
+     "attic": 1950,
+     "office": 1951
+    },
+    "winner": "office"
+   },
+   {
+    "field": "ol_work_key",
+    "title": "Cloud Atlas",
+    "type": "field",
+    "values": {
+     "attic": "OL15315838W",
+     "storage": "OL99999W"
+    },
+    "winner": "attic"
+   }
+  ],
+  "rejected": [],
+  "skipped": [],
+  "stale": [
+   {
+    "built_at": "2026-10-01T00:00:00Z",
+    "slug": "storage"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "built_at": "2026-12-10T00:00:00Z",
+   "id": "01a26c4f-6bad-71df-af43-9c79f25529bb",
+   "slug": "attic"
+  },
+  {
+   "built_at": "2026-12-11T00:00:00Z",
+   "id": "01a26c4f-6bbb-7062-9f12-fe993cfc0c52",
+   "slug": "office"
+  },
+  {
+   "built_at": "2026-10-01T00:00:00Z",
+   "id": "01a26c4f-6bc8-7328-98ba-13917ce0ead9",
+   "slug": "storage"
+  }
+ ],
+ "works": [
+  {
+   "authors": [
+    {
+     "match_key": "j smith",
+     "name": "J Smith",
+     "ol_author_key": null,
+     "position": 0,
+     "role": "author",
+     "sort_name": "Smith, J",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "cover_url": null,
+     "format": null,
+     "holdings": {
+      "attic": 1
+     },
+     "id": "01a26c4f-6bb8-72c1-b265-cd0d3327cafb",
+     "isbn10": null,
+     "isbn13": null,
+     "language": null,
+     "pages": null,
+     "publishers": [],
+     "year": 1950
+    },
+    {
+     "cover_url": null,
+     "format": null,
+     "holdings": {
+      "office": 1
+     },
+     "id": "01a26c4f-6bc5-7167-a63d-a77995419f87",
+     "isbn10": null,
+     "isbn13": null,
+     "language": null,
+     "pages": null,
+     "publishers": [],
+     "year": 1951
+    }
+   ],
+   "first_published_year": 1951,
+   "holdings": {
+    "attic": 1,
+    "office": 1
+   },
+   "match": "fuzzy",
+   "series": null,
+   "source_ids": [
+    "01a26c4f-6bb7-7311-9540-7cad06b86c5a",
+    "01a26c4f-6bc4-72a9-9f2e-7331bc47ca4c"
+   ],
+   "sources": [
+    "attic",
+    "office"
+   ],
+   "title": "A Local History"
+  },
+  {
+   "authors": [
+    {
+     "match_key": "david mitchell",
+     "name": "David Mitchell",
+     "ol_author_key": "OL1388036A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Mitchell, David",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "cover_url": null,
+     "format": "Paperback",
+     "holdings": {
+      "attic": 1,
+      "storage": 1
+     },
+     "id": "01a26c4f-6bb5-739a-83e1-2441299ea02c",
+     "isbn10": "0340822783",
+     "isbn13": "9780340822784",
+     "language": null,
+     "pages": null,
+     "publishers": [
+      {
+       "match_key": "sceptre",
+       "name": "Sceptre",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2004
+    }
+   ],
+   "first_published_year": 2004,
+   "holdings": {
+    "attic": 1,
+    "storage": 1
+   },
+   "match": "isbn13",
+   "ol_work_key": "OL15315838W",
+   "series": null,
+   "source_ids": [
+    "01a26c4f-6bb5-7396-8d08-51be9551173a",
+    "01a26c4f-6bcf-7100-8b27-283db6f3488e"
+   ],
+   "sources": [
+    "attic",
+    "storage"
+   ],
+   "title": "Cloud Atlas"
+  },
+  {
+   "authors": [
+    {
+     "match_key": "susanna clarke",
+     "name": "Susanna Clarke",
+     "ol_author_key": "OL1391085A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Clarke, Susanna",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "cover_url": null,
+     "format": "Hardcover",
+     "holdings": {
+      "office": 1
+     },
+     "id": "01a26c4f-6bc3-731f-8017-6a8f5f57539d",
+     "isbn10": "0747579881",
+     "isbn13": "9780747579885",
+     "language": null,
+     "pages": null,
+     "publishers": [
+      {
+       "match_key": "bloomsbury",
+       "name": "Bloomsbury",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2004
+    }
+   ],
+   "first_published_year": 2004,
+   "holdings": {
+    "office": 1
+   },
+   "match": "single",
+   "ol_work_key": "OL5730179W",
+   "series": null,
+   "source_ids": [
+    "01a26c4f-6bc3-731d-abfe-6adf61009762"
+   ],
+   "sources": [
+    "office"
+   ],
+   "title": "Jonathan Strange & Mr Norrell"
+  },
+  {
+   "authors": [
+    {
+     "match_key": "susanna clarke",
+     "name": "Susanna Clarke",
+     "ol_author_key": "OL1391085A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Clarke, Susanna",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "cover_url": null,
+     "format": "Hardcover",
+     "holdings": {
+      "attic": 1
+     },
+     "id": "01a26c4f-6bb3-73fa-8963-7deb60b69b48",
+     "isbn10": "1526622424",
+     "isbn13": "9781526622426",
+     "language": "eng",
+     "pages": 272,
+     "publishers": [
+      {
+       "match_key": "bloomsbury",
+       "name": "Bloomsbury Publishing",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2020
+    },
+    {
+     "cover_url": null,
+     "format": "Paperback",
+     "holdings": {
+      "office": 1
+     },
+     "id": "01a26c4f-6bc1-7045-9605-cd066e7e2481",
+     "isbn10": "1526622432",
+     "isbn13": "9781526622433",
+     "language": "eng",
+     "pages": 272,
+     "publishers": [
+      {
+       "match_key": "bloomsbury",
+       "name": "Bloomsbury",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2021
+    }
+   ],
+   "first_published_year": 2020,
+   "holdings": {
+    "attic": 1,
+    "office": 1
+   },
+   "language": "eng",
+   "match": "ol_work_key",
+   "ol_work_key": "OL20893680W",
+   "series": null,
+   "source_ids": [
+    "01a26c4f-6bb3-73f6-a328-5e3dc3699bec",
+    "01a26c4f-6bc1-7041-a268-983b0253dc71"
+   ],
+   "sources": [
+    "attic",
+    "office"
+   ],
+   "title": "Piranesi"
+  },
+  {
+   "authors": [
+    {
+     "match_key": "ursula k le guin",
+     "name": "Ursula K. Le Guin",
+     "ol_author_key": "OL31353A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Guin, Ursula K. Le",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "cover_url": null,
+     "format": "Paperback",
+     "holdings": {
+      "storage": 1
+     },
+     "id": "01a26c4f-6bd0-724a-bbaf-d3e39b8bb400",
+     "isbn10": "1857988825",
+     "isbn13": "9781857988826",
+     "language": null,
+     "pages": null,
+     "publishers": [
+      {
+       "match_key": "gollancz",
+       "name": "Gollancz",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 1999
+    }
+   ],
+   "first_published_year": 1974,
+   "holdings": {
+    "storage": 1
+   },
+   "match": "single",
+   "ol_work_key": "OL59800W",
+   "series": null,
+   "source_ids": [
+    "01a26c4f-6bd0-7246-920c-8e9edf1a0d9d"
+   ],
+   "sources": [
+    "storage"
+   ],
+   "title": "The Dispossessed"
+  },
+  {
+   "authors": [
+    {
+     "match_key": "j r r tolkien",
+     "name": "J.R.R. Tolkien",
+     "ol_author_key": "OL26320A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Tolkien, J.R.R.",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "cover_url": null,
+     "format": "Paperback",
+     "holdings": {
+      "attic": 1,
+      "office": 1,
+      "storage": 1
+     },
+     "id": "01a26c4f-6bc2-707d-b0f4-9b83b5c488cc",
+     "isbn10": "0261102214",
+     "isbn13": "9780261102217",
+     "language": "eng",
+     "pages": null,
+     "publishers": [
+      {
+       "match_key": "harpercollins",
+       "name": "HarperCollins",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 1995
+    }
+   ],
+   "first_published_year": 1937,
+   "holdings": {
+    "attic": 1,
+    "office": 1,
+    "storage": 1
+   },
+   "language": "eng",
+   "match": "ol_work_key",
+   "ol_work_key": "OL262758W",
+   "series": null,
+   "source_ids": [
+    "01a26c4f-6bb4-71d4-b6a2-2913e93f13d4",
+    "01a26c4f-6bc2-7079-978b-1bd2e979388d",
+    "01a26c4f-6bce-721f-823a-f061f7b88f26"
+   ],
+   "sources": [
+    "attic",
+    "office",
+    "storage"
+   ],
+   "title": "The Hobbit"
+  }
+ ]
+}

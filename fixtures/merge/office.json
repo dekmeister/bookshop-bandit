@@ -1,0 +1,208 @@
+{
+ "counts": {
+  "editions": 4,
+  "works": 4
+ },
+ "instance": {
+  "built_at": "2026-12-11T00:00:00Z",
+  "display_name": "Office",
+  "generator_version": "0.1.0",
+  "id": "01a26c4f-6bbb-7062-9f12-fe993cfc0c52",
+  "normaliser_version": "1.0.0",
+  "schema_version": "1.0.0",
+  "slug": "office"
+ },
+ "schema_version": "1.0.0",
+ "works": [
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bc4-72aa-9ddd-89d8e8f697f4",
+     "match_key": "j smith",
+     "name": "J Smith",
+     "ol_author_key": null,
+     "position": 0,
+     "role": "author",
+     "sort_name": "Smith, J",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": null,
+     "id": "01a26c4f-6bc5-7167-a63d-a77995419f87",
+     "isbn10": null,
+     "isbn13": null,
+     "language": null,
+     "pages": null,
+     "publishers": [],
+     "year": 1951
+    }
+   ],
+   "first_published_year": 1951,
+   "id": "01a26c4f-6bc4-72a9-9f2e-7331bc47ca4c",
+   "language": null,
+   "match_keys": {
+    "isbn13": [],
+    "title_author": "local history|j smith"
+   },
+   "ol_work_key": null,
+   "series": null,
+   "subtitle": null,
+   "title": "A Local History",
+   "wikidata_qid": null
+  },
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bc1-7042-93b8-85f32ccbe70c",
+     "match_key": "susanna clarke",
+     "name": "Susanna Clarke",
+     "ol_author_key": "OL1391085A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Clarke, Susanna",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Hardcover",
+     "id": "01a26c4f-6bc3-731f-8017-6a8f5f57539d",
+     "isbn10": "0747579881",
+     "isbn13": "9780747579885",
+     "language": null,
+     "pages": null,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bc1-7046-8d74-83016c66fb59",
+       "match_key": "bloomsbury",
+       "name": "Bloomsbury",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2004
+    }
+   ],
+   "first_published_year": 2004,
+   "id": "01a26c4f-6bc3-731d-abfe-6adf61009762",
+   "language": null,
+   "match_keys": {
+    "isbn13": [
+     "9780747579885"
+    ],
+    "title_author": "jonathan strange and mr norrell|susanna clarke"
+   },
+   "ol_work_key": "OL5730179W",
+   "series": null,
+   "subtitle": null,
+   "title": "Jonathan Strange & Mr Norrell",
+   "wikidata_qid": null
+  },
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bc1-7042-93b8-85f32ccbe70c",
+     "match_key": "susanna clarke",
+     "name": "Susanna Clarke",
+     "ol_author_key": "OL1391085A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Clarke, Susanna",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Paperback",
+     "id": "01a26c4f-6bc1-7045-9605-cd066e7e2481",
+     "isbn10": "1526622432",
+     "isbn13": "9781526622433",
+     "language": "eng",
+     "pages": 272,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bc1-7046-8d74-83016c66fb59",
+       "match_key": "bloomsbury",
+       "name": "Bloomsbury",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2021
+    }
+   ],
+   "first_published_year": 2020,
+   "id": "01a26c4f-6bc1-7041-a268-983b0253dc71",
+   "language": "eng",
+   "match_keys": {
+    "isbn13": [
+     "9781526622433"
+    ],
+    "title_author": "piranesi|susanna clarke"
+   },
+   "ol_work_key": "OL20893680W",
+   "series": null,
+   "subtitle": null,
+   "title": "Piranesi",
+   "wikidata_qid": null
+  },
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bc2-707a-ac47-e240b00367be",
+     "match_key": "j r r tolkien",
+     "name": "J.R.R. Tolkien",
+     "ol_author_key": "OL26320A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Tolkien, J.R.R.",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Paperback",
+     "id": "01a26c4f-6bc2-707d-b0f4-9b83b5c488cc",
+     "isbn10": "0261102214",
+     "isbn13": "9780261102217",
+     "language": "eng",
+     "pages": null,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bc2-707e-bc7f-2b314746fb20",
+       "match_key": "harpercollins",
+       "name": "HarperCollins",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 1995
+    }
+   ],
+   "first_published_year": 1937,
+   "id": "01a26c4f-6bc2-7079-978b-1bd2e979388d",
+   "language": "eng",
+   "match_keys": {
+    "isbn13": [
+     "9780261102217"
+    ],
+    "title_author": "hobbit|j r r tolkien"
+   },
+   "ol_work_key": "OL262758W",
+   "series": null,
+   "subtitle": null,
+   "title": "The Hobbit",
+   "wikidata_qid": null
+  }
+ ]
+}

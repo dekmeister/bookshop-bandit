@@ -1,0 +1,168 @@
+{
+ "counts": {
+  "editions": 3,
+  "works": 3
+ },
+ "instance": {
+  "built_at": "2026-10-01T00:00:00Z",
+  "display_name": "Storage",
+  "generator_version": "0.1.0",
+  "id": "01a26c4f-6bc8-7328-98ba-13917ce0ead9",
+  "normaliser_version": "1.0.0",
+  "schema_version": "1.0.0",
+  "slug": "storage"
+ },
+ "schema_version": "1.0.0",
+ "works": [
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bcf-7101-8a86-69ad12698ad1",
+     "match_key": "david mitchell",
+     "name": "David Mitchell",
+     "ol_author_key": "OL1388036A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Mitchell, David",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Paperback",
+     "id": "01a26c4f-6bcf-7104-bf33-59a6e401464c",
+     "isbn10": "0340822783",
+     "isbn13": "9780340822784",
+     "language": null,
+     "pages": null,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bcf-7105-85c7-e06f64a6c5ba",
+       "match_key": "sceptre",
+       "name": "Sceptre",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 2004
+    }
+   ],
+   "first_published_year": 2004,
+   "id": "01a26c4f-6bcf-7100-8b27-283db6f3488e",
+   "language": null,
+   "match_keys": {
+    "isbn13": [
+     "9780340822784"
+    ],
+    "title_author": "cloud atlas|david mitchell"
+   },
+   "ol_work_key": "OL99999W",
+   "series": null,
+   "subtitle": null,
+   "title": "Cloud Atlas",
+   "wikidata_qid": null
+  },
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bd0-7247-ae6d-747f1dfc9831",
+     "match_key": "ursula k le guin",
+     "name": "Ursula K. Le Guin",
+     "ol_author_key": "OL31353A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Guin, Ursula K. Le",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Paperback",
+     "id": "01a26c4f-6bd0-724a-bbaf-d3e39b8bb400",
+     "isbn10": "1857988825",
+     "isbn13": "9781857988826",
+     "language": null,
+     "pages": null,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bd0-724b-b0ae-10e6e34564a9",
+       "match_key": "gollancz",
+       "name": "Gollancz",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 1999
+    }
+   ],
+   "first_published_year": 1974,
+   "id": "01a26c4f-6bd0-7246-920c-8e9edf1a0d9d",
+   "language": null,
+   "match_keys": {
+    "isbn13": [
+     "9781857988826"
+    ],
+    "title_author": "dispossessed|ursula k le guin"
+   },
+   "ol_work_key": "OL59800W",
+   "series": null,
+   "subtitle": null,
+   "title": "The Dispossessed",
+   "wikidata_qid": null
+  },
+  {
+   "authors": [
+    {
+     "id": "01a26c4f-6bce-7220-acd5-de39bb50f681",
+     "match_key": "j r r tolkien",
+     "name": "J.R.R. Tolkien",
+     "ol_author_key": "OL26320A",
+     "position": 0,
+     "role": "author",
+     "sort_name": "Tolkien, J.R.R.",
+     "wikidata_qid": null
+    }
+   ],
+   "editions": [
+    {
+     "copy_count": 1,
+     "cover_url": null,
+     "format": "Paperback",
+     "id": "01a26c4f-6bce-7223-8096-5edb9922b365",
+     "isbn10": "0261102214",
+     "isbn13": "9780261102217",
+     "language": "eng",
+     "pages": null,
+     "publishers": [
+      {
+       "id": "01a26c4f-6bce-7224-8dde-68fbdff0bd17",
+       "match_key": "harpercollins",
+       "name": "HarperCollins",
+       "role": "publisher",
+       "wikidata_qid": null
+      }
+     ],
+     "year": 1995
+    }
+   ],
+   "first_published_year": 1937,
+   "id": "01a26c4f-6bce-721f-823a-f061f7b88f26",
+   "language": "eng",
+   "match_keys": {
+    "isbn13": [
+     "9780261102217"
+    ],
+    "title_author": "hobbit|j r r tolkien"
+   },
+   "ol_work_key": "OL262758W",
+   "series": null,
+   "subtitle": null,
+   "title": "The Hobbit",
+   "wikidata_qid": null
+  }
+ ]
+}

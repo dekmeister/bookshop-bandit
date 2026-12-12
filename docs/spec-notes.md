@@ -90,3 +90,27 @@ what was decided. Items marked **question** need an owner decision.
 - **Evaluation set**: tooling and format are done (`vision eval`); the labelled
   real photos are not, so thresholds are still defaults. See
   docs/vision-eval.md.
+
+## M3: publish
+
+- **Nested snapshot.** Works carry their authors, editions, publishers and
+  series inline (with `match_key`s), as the spec says; no top-level entity lists.
+- **Fail closed everywhere.** A table missing from the policy defaults to
+  private; only allow-listed columns are ever selected; `id` is always included
+  (merging needs it).
+- **Match keys never use private data.** `title_author` is built from the first
+  author only if that author is public (otherwise omitted); a publisher's key
+  collapses to its parent only if the parent is public.
+- **`copy_count`** counts held copies (present or missing), excluding copies
+  with an explicit `private` override. Copies are private by default, so the
+  count is an aggregate the policy opts into (`public.copy_count`).
+  **question:** is that the intended reading?
+- **`show_site`** publishes only the top-level location name, and only if that
+  site has no explicit private override.
+- **Manual merge keys** (`link`/`unlink`) are M8; the schema reserves
+  `match_keys.manual` and the merger already honours it.
+- **Reference merger** (`shelfcat_core.merge`): the spec's rules as code, for
+  tests and the viewer. Fuzzy matches never join two works from the same
+  instance or works with different `ol_work_key`s. Editions with the same
+  ISBN from several sources become one edition with per-source holdings.
+- **`instance fork`** uses SQLite's backup API (consistent with WAL).

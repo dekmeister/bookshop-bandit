@@ -74,9 +74,7 @@ def fork(app: App, dest: Path | str, slug: str, display_name: str | None = None)
     if (dest / DB_NAME).exists():
         raise UsageError(f"an instance already exists at {dest}")
     dest.mkdir(parents=True, exist_ok=True)
-    with app.write():
-        app.db.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    # sqlite backup API gives a consistent copy even with WAL
+    # the sqlite backup API gives a consistent copy, WAL included
     target = Database(dest / DB_NAME)
     app.db.conn.backup(target.conn)
     old = app.instance
