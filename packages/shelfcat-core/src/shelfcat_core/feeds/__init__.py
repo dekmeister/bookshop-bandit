@@ -20,7 +20,7 @@ from typing import Any
 
 from .. import schemas, staging, tasks, timeutil
 from ..app import App
-from ..errors import UsageError
+from ..errors import NotFound, UsageError
 from ..isbn import looks_like_isbn
 from ..plugins import load, register_builtin
 from .base import ALLOWED_TYPES, MAX_ATTACHMENT, Envelope
@@ -356,6 +356,101 @@ def _machine(
     return out
 
 
+def _work(app: App, source, cfg: dict[str, Any], env: Envelope, *, release: bool = False) -> str:
+    """Handle one message that passed the checks, record the outcome, then ack it."""
+    receipt = _receipt(app, env.feed, env.message_id) or {}
+    attempts = receipt.get("attempts", 0) + 1
+    # A released message stays quarantined until it succeeds: it may be in the quarantine
+    # mailbox, where no later run would see it to retry.
+    _set_receipt(app, env, status="quarantined" if release else "processing", attempts=attempts)
+    try:
+        result = handle(app, cfg, env)
+    except Exception as e:  # noqa: BLE001 - one bad message must not stop the run
+        status = "quarantined" if release or attempts >= MAX_FAILURES else "failed"
+        _set_receipt(app, env, status=status, error=str(e)[:500] or type(e).__name__)
+        _log(app, env, status, {"error": str(e)[:300]})
+        if status == "quarantined":
+            source.ack(env.message_id, "quarantined")
+            _set_receipt(app, env, acked=1)
+        return status
+    _set_receipt(
+        app,
+        env,
+        status="processed",
+        ingest_item_ids=result["item_ids"],
+        task_ids=result["task_ids"],
+        error="; ".join(result.get("notes", [])) or None,
+    )
+    data = {
+        "items": len(result["item_ids"]),
+        "tasks": len(result["task_ids"]),
+        "kind": result["kind"],
+    }
+    _log(app, env, "processed", {**data, "released": True} if release else data)
+    source.ack(env.message_id, "processed")  # only after commit
+    _set_receipt(app, env, acked=1)
+    return "processed"
+
+
+def _log(app: App, env: Envelope, what: str, data: dict[str, Any]) -> None:
+    with app.write():
+        app.log(
+            f"feed.{what}",
+            "feed_receipt",
+            f"{env.feed}:{env.message_id}",
+            data,
+            source=f"feed:{env.feed}",
+        )
+
+
+def release(app: App, message_id: str, feed: str | None = None) -> dict[str, Any]:
+    """Check one quarantined message again with the current config; process it if it passes.
+
+    There is no way to skip the checks. A message that still fails is left as it was.
+    """
+    receipts = [
+        dict(r)
+        for r in app.db.all("SELECT * FROM feed_receipts WHERE message_id = ?", (message_id,))
+        if feed in (None, r["feed"])
+    ]
+    if not receipts:
+        raise NotFound(f"no message {message_id} has been received")
+    if len(receipts) > 1:
+        raise UsageError("more than one feed received this message: name one with --feed")
+    receipt = receipts[0]
+    if receipt["status"] != "quarantined":
+        raise UsageError(f"the message is {receipt['status']}, not quarantined")
+    name = receipt["feed"]
+    source = build_feed(app, name)
+    cfg = feed_configs(app).get(name, {})
+    env = _find(source, message_id)
+    if env is None:
+        raise NotFound("the message is no longer in the feed's mailbox or its quarantine mailbox")
+    outcome = classify(app, cfg, env)
+    if outcome != "processed":
+        now = {**receipt, "status": outcome, "error": _checks(env)}
+        return {"released": False, "message": describe(now)}
+    status = _work(app, source, cfg, env, release=True)
+    receipt = _receipt(app, name, message_id)
+    if status != "processed":
+        return {"released": False, "message": describe(receipt)}
+    return {
+        "released": True,
+        "feed": name,
+        "message_id": message_id,
+        "subject": _plain(env.subject),
+        "item_ids": json.loads(receipt["ingest_item_ids"]),
+        "task_ids": json.loads(receipt["task_ids"]),
+        "notes": receipt["error"],
+    }
+
+
+def _find(source, message_id: str) -> Envelope | None:
+    if hasattr(source, "find"):
+        return source.find(message_id)
+    return next((e for e in source.fetch(None) if e.message_id == message_id), None)
+
+
 def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict[str, Any]:
     """Handle new mail. Per feed: counts for this run, ``skipped`` (processed earlier), ``held``
     (quarantined or unrouted earlier, still in the feed) and the ``messages`` not processed."""
@@ -409,62 +504,15 @@ def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict
             if outcome != "processed":
                 _set_receipt(app, env, status=outcome, error=_checks(env))
                 messages.append(describe(_receipt(app, name, env.message_id)))
-                with app.write():
-                    app.log(
-                        f"feed.{outcome}",
-                        "feed_receipt",
-                        f"{name}:{env.message_id}",
-                        {"sender": env.sender},
-                        source=f"feed:{name}",
-                    )
+                _log(app, env, outcome, {"sender": env.sender})
                 source.ack(env.message_id, outcome)
                 _set_receipt(app, env, acked=1)
                 counts[outcome] += 1
                 continue
-            attempts = (receipt or {}).get("attempts", 0) + 1
-            _set_receipt(app, env, status="processing", attempts=attempts)
-            try:
-                result = handle(app, cfg, env)
-            except Exception as e:  # noqa: BLE001 - one bad message must not stop the run
-                status = "quarantined" if attempts >= MAX_FAILURES else "failed"
-                _set_receipt(app, env, status=status, error=str(e)[:500] or type(e).__name__)
+            status = _work(app, source, cfg, env)
+            if status != "processed":
                 messages.append(describe(_receipt(app, name, env.message_id)))
-                with app.write():
-                    app.log(
-                        f"feed.{status}",
-                        "feed_receipt",
-                        f"{name}:{env.message_id}",
-                        {"error": str(e)[:300]},
-                        source=f"feed:{name}",
-                    )
-                if status == "quarantined":
-                    source.ack(env.message_id, "quarantined")
-                    _set_receipt(app, env, acked=1)
-                counts[status] += 1
-                continue
-            _set_receipt(
-                app,
-                env,
-                status="processed",
-                ingest_item_ids=result["item_ids"],
-                task_ids=result["task_ids"],
-                error="; ".join(result.get("notes", [])) or None,
-            )
-            with app.write():
-                app.log(
-                    "feed.processed",
-                    "feed_receipt",
-                    f"{name}:{env.message_id}",
-                    {
-                        "items": len(result["item_ids"]),
-                        "tasks": len(result["task_ids"]),
-                        "kind": result["kind"],
-                    },
-                    source=f"feed:{name}",
-                )
-            source.ack(env.message_id, "processed")  # only after commit
-            _set_receipt(app, env, acked=1)
-            counts["processed"] += 1
+            counts[status] += 1
         if not dry_run and getattr(source, "cursor", None):
             with app.write() as db:
                 db.conn.execute(

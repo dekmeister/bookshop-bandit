@@ -166,6 +166,10 @@ def verify(
     return ok, checks, route
 
 
+def _message_id(email: dict[str, Any]) -> str:
+    return (email.get("messageId") or [email["id"]])[0]
+
+
 class JmapFeed:
     capabilities = {"attachments", "routing", "threading"}
 
@@ -199,6 +203,16 @@ class JmapFeed:
             for email in self._get(ids[n : n + PAGE]):
                 yield self._envelope(email)
 
+    def find(self, message_id: str) -> Envelope | None:
+        """One message, from the feed mailbox or the quarantine mailbox, checked afresh."""
+        for box in (self._box("mailbox"), self._box("quarantine_mailbox")):
+            ids = self._message_ids(box) if box else []
+            for n in range(0, len(ids), PAGE):
+                for e in self._get(ids[n : n + PAGE], ["id", "messageId"]):
+                    if _message_id(e) == message_id:
+                        return self._envelope(self._get([e["id"]])[0])
+        return None
+
     def _message_ids(self, box: str) -> list[str]:
         """Every message in a mailbox, oldest first. The server may return short pages."""
         ids: list[str] = []
@@ -215,12 +229,12 @@ class JmapFeed:
                 return list(dict.fromkeys(ids))
             ids += page
 
-    def _get(self, ids: list[str]) -> list[dict[str, Any]]:
+    def _get(self, ids: list[str], properties: list[str] = PROPERTIES) -> list[dict[str, Any]]:
         args = {
             "accountId": self.client.account,
             "ids": ids,
-            "properties": PROPERTIES,
-            "fetchTextBodyValues": True,
+            "properties": properties,
+            "fetchTextBodyValues": "bodyValues" in properties,
             "maxBodyValueBytes": 200000,
         }
         return self.client.call([["Email/get", args, "g"]])[0][1]["list"]
@@ -255,7 +269,7 @@ class JmapFeed:
                     fetch=lambda b=blob, n=name, m=mime: self.client.download(b, n, m),
                 )
             )
-        mid = (e.get("messageId") or [e["id"]])[0]
+        mid = _message_id(e)
         self._jmap_ids[mid] = e["id"]
         return Envelope(
             feed=self.name,

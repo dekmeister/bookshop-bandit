@@ -64,6 +64,9 @@ class FeedSource(Protocol):
     @property
     def cursor(self) -> str | None: ...
 
+    # Optional: find(message_id) -> Envelope | None, for feeds whose ack moves quarantined
+    # mail out of reach of fetch(). Without it, a release looks through fetch().
+
 
 @dataclass
 class Report:

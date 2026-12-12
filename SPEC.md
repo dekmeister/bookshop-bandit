@@ -394,7 +394,7 @@ Every command accepts `--json` (machine output on stdout, logs on stderr) and `-
 | LLM tasks | `tasks list [--kind K]`, `tasks next [--kind K]`, `tasks submit ID --output FILE`, `tasks retry ID` |
 | Staging | `stage add [--batch FILE]`, `stage list [--status S]`, `stage resolve ID …`, `stage reject ID` |
 | Audit | `audit start --location L`, `audit observe ID --batch FILE`, `audit reconcile ID`, `audit apply ID`, `audit close ID`, `audit due` |
-| Feeds | `feeds list`, `feeds process [--feed NAME] [--dry-run]`, `feeds test NAME`, `notify test NAME` |
+| Feeds | `feeds list`, `feeds process [--feed NAME] [--dry-run]`, `feeds test NAME`, `feeds release MESSAGE_ID [--feed NAME]`, `notify test NAME` |
 | Instances | `transfer out ID --to SLUG`, `peers pull` |
 | Data | `export json [PATH]`, `import json PATH` |
 | Publish | `publish [--output NAME] [--dry-run] [--diff]` |

@@ -55,7 +55,12 @@ database. The photo store (`data/photos/`) belongs in the host's own backups.
 
 Mail that was not processed is listed with its sender, subject, date and reason
 by `shelfcat feeds process`, `feeds test` and `context`, and as a problem in the
-next report.
+next report. To let a quarantined message in, correct the cause (for example add
+the sender to `senders`), then run `shelfcat feeds release MESSAGE_ID` with the
+`message_id` from the `--json` output of one of those commands. It checks the
+message again, processes it only if it now passes, and cannot skip the checks.
+If the sender has already sent the mail again, don't release the first one:
+both would be processed and the books added twice.
 
 Message text is a convenience: ISBN lines, `@ Study/Case 2` to set the
 location, photos as attachments, anything else is read at the next session.

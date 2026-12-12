@@ -7,6 +7,8 @@ from typing import Optional
 
 import typer
 
+from shelfcat_core.errors import EXIT_OK, EXIT_STAGED
+
 from ..output import emit, get_app
 
 
@@ -92,6 +94,24 @@ def register(app: typer.Typer) -> None:
 
         res = process(get_app(), name, dry_run=True)
         emit(res, lambda d: _feed_text(d["feeds"][0]))
+
+    @fd.command("release")
+    def feeds_release(
+        message_id: str = typer.Argument(..., help="message_id from `feeds process --json`."),
+        feed: Optional[str] = typer.Option(None, "--feed", help="If several feeds have it."),
+    ) -> None:
+        """Check one quarantined message again and process it if it now passes."""
+        from shelfcat_core.feeds import release, sentence
+
+        res = release(get_app(), message_id, feed)
+        if res["released"]:
+            text = (
+                f"released '{res['subject']}': {len(res['item_ids'])} staged items,"
+                f" {len(res['task_ids'])} tasks"
+            ) + (f" ({res['notes']})" if res["notes"] else "")
+        else:
+            text = f"not released: {sentence(res['message'])}"
+        emit(res, text, code=EXIT_OK if res["released"] else EXIT_STAGED)
 
     nt = typer.Typer(help="Outbound notifications.", no_args_is_help=True)
     app.add_typer(nt, name="notify")

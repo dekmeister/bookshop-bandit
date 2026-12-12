@@ -9,7 +9,8 @@ import pytest
 
 from shelfcat_core import locations, reports, staging
 from shelfcat_core.app import App
-from shelfcat_core.feeds import process
+from shelfcat_core.errors import NotFound, UsageError
+from shelfcat_core.feeds import process, release
 from shelfcat_core.feeds.jmap import verify
 
 ACCOUNT = "u1"
@@ -236,6 +237,81 @@ def test_held_mail_says_why(japp, cli):
     assert report["subject"] == "Books: 1 added, 0 questions, 3 problems (attic)"
     assert "allowed senders" in report["body"]
     assert "{" not in report["body"] and "repeated failures" not in report["body"]
+
+
+@pytest.mark.parametrize("moved", [True, False])
+def test_release_after_config_change(japp, moved):
+    s, cfg = japp.server, japp.config.data["feeds"]["mail"]
+    if not moved:
+        del cfg["quarantine_mailbox"]
+    for n in range(120):  # the message is not on the first page
+        s.add(f"junk{n}", "", dmarc="fail")
+    s.add("e1", "9780261102217", sender="sam@example.com")
+    process(japp)
+    assert s.emails["e1"]["mailboxIds"] == {"mb-q" if moved else "mb-attic": True}
+    receipt = dict(japp.db.one("SELECT * FROM feed_receipts WHERE sender LIKE 'sam@%'"))
+
+    res = release(japp, "e1@mail.example.com")  # still not allowed: nothing changes
+    assert res["released"] is False and "allowed senders" in res["message"]["reason"]
+    assert dict(japp.db.one("SELECT * FROM feed_receipts WHERE sender LIKE 'sam@%'")) == receipt
+    assert japp.db.scalar("SELECT count(*) FROM ingest_items") == 0
+
+    cfg["senders"].append("sam@example.com")
+    res = release(japp, "e1@mail.example.com")
+    assert res["released"] is True and len(res["item_ids"]) == 1
+    assert s.emails["e1"]["mailboxIds"] == {"mb-done": True}
+    assert japp.db.scalar("SELECT count(*) FROM copies") == 1
+    with pytest.raises(UsageError, match="processed, not quarantined"):
+        release(japp, "e1@mail.example.com")
+    assert japp.db.scalar("SELECT count(*) FROM copies") == 1
+    others = "SELECT count(*) FROM feed_receipts WHERE status = 'quarantined'"
+    assert japp.db.scalar(others) == 120
+
+
+def test_release_checks_everything_again(japp):
+    """A sender that is now allowed does not excuse a failed DMARC check or a wrong route."""
+    s = japp.server
+    s.add("forged", "9780261102217", sender="sam@example.com", dmarc="fail")
+    s.add("other", "", sender="sam@example.com")
+    process(japp)
+    japp.config.data["feeds"]["mail"]["senders"].append("sam@example.com")
+    res = release(japp, "forged@mail.example.com")
+    assert not res["released"] and "DMARC" in res["message"]["reason"]
+    s.emails["other"]["to"] = [{"email": "books+office@example.com"}]
+    res = release(japp, "other@mail.example.com")
+    assert not res["released"] and "'office'" in res["message"]["reason"]
+    assert japp.db.scalar("SELECT count(*) FROM ingest_items") == 0
+
+
+def test_release_failure_stays_quarantined_and_can_be_retried(japp, monkeypatch):
+    s = japp.server
+    s.add("e1", "9780261102217\n9781526622426", sender="sam@example.com")
+    process(japp)
+    japp.config.data["feeds"]["mail"]["senders"].append("sam@example.com")
+    real, calls = staging.ingest, []
+
+    def flaky(app, item):
+        calls.append(item)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real(app, item)
+
+    monkeypatch.setattr(staging, "ingest", flaky)
+    res = release(japp, "e1@mail.example.com")
+    assert not res["released"] and res["message"]["status"] == "quarantined"
+    assert "disk full" in res["message"]["reason"]
+    assert release(japp, "e1@mail.example.com")["released"]
+    assert japp.db.scalar("SELECT count(*) FROM copies") == 2
+
+
+def test_release_needs_a_message_that_can_be_found(japp):
+    with pytest.raises(NotFound):
+        release(japp, "never-seen@mail.example.com")
+    japp.server.add("e1", "", dmarc="fail")
+    process(japp)
+    japp.server.emails["e1"]["mailboxIds"] = {"mb-sent": True}  # moved elsewhere by a person
+    with pytest.raises(NotFound, match="no longer"):
+        release(japp, "e1@mail.example.com")
 
 
 def test_notifier_and_threaded_reply(japp):

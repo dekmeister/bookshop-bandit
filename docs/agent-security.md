@@ -29,6 +29,9 @@ Interactive sessions: allow only the commands the skills need.
 }
 ```
 
+`shelfcat feeds release` is left out on purpose: a person should confirm each
+quarantined message before it is released.
+
 Headless agents (a non-interactive provider started by the timer) handle
 untrusted input with no person watching. Run them with the allow-list above,
 no network tools, no file writes outside a scratch directory, and set

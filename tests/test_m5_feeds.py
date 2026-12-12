@@ -348,6 +348,23 @@ def test_feed_commands_list_held_mail(fapp, monkeypatch, capsys):
         assert "already processed 1, held since an earlier run 1" in out and reason in out
 
 
+def test_release_command(fapp, monkeypatch, capsys):
+    """Works for a feed without find(), and has no option to skip the checks."""
+    from shelfcat_cli.main import main
+
+    monkeypatch.setattr("shelfcat_cli.commands.feeds.get_app", lambda: fapp)
+    fapp.feed.lose_acks = True
+    env = fapp.feed.add("m1", "9780261102217", verified=False)
+    process(fapp)
+    assert main(["feeds", "release", "m1"]) == 3
+    assert "not released" in capsys.readouterr().out
+    env.sender_verified = True
+    assert main(["feeds", "release", "m1", "--force"]) == 2
+    assert main(["feeds", "release", "m1"]) == 0
+    assert "1 staged items, 0 tasks" in capsys.readouterr().out
+    assert main(["feeds", "release", "m1"]) == 2
+
+
 def test_run_end_to_end(fapp):
     fapp.config.data["run"]["notify"] = ["memory"]
     fapp.config.data["backup"] = {"export_path": "backup/catalogue.json"}
