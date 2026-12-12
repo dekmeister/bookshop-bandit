@@ -68,6 +68,14 @@ database. The photo store (`data/photos/`) belongs in the host's own backups.
    docstring in `shelfcat_core/feeds/jmap.py`) and `run.notify = ["mail"]`.
 4. `shelfcat feeds test mail` lists what would be processed, changing nothing.
 
+A read-only token is enough for the feed, and safer. Leave `processed_mailbox`
+and `quarantine_mailbox` unset; mail then stays in its folder. The ID of every
+handled message is kept in the database, so old mail is not downloaded or
+processed again, and you can delete it from the folder whenever you like (but
+keep a quarantined message you may want to release). With write access, set both
+to have handled mail moved. Each move is checked; one that fails is logged, shown
+as a warning and tried again next run, and never stops the run.
+
 Mail that was not processed is listed with its sender, subject, date and reason
 by `shelfcat feeds process`, `feeds test` and `context`, and as a problem in the
 next report. To let a quarantined message in, correct the cause (for example add

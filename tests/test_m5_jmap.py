@@ -30,6 +30,11 @@ class FakeJmap:
         self.emails: dict[str, dict] = {}
         self.blobs: dict[str, bytes] = {}
         self.submitted: list[dict] = []
+        self.read_only = False
+        self.refuse: set[str] = set()  # ids whose move is refused
+        self.ignore: set[str] = set()  # ids whose move is accepted but not done
+        self.downloaded: list[str] = []  # ids whose text was fetched
+        self.sets = 0
 
     def add(
         self,
@@ -72,6 +77,7 @@ class FakeJmap:
                 json={
                     "apiUrl": "https://jmap.test/api",
                     "downloadUrl": "https://jmap.test/dl/{accountId}/{blobId}/{name}",
+                    "accounts": {ACCOUNT: {"isReadOnly": self.read_only}},
                     "primaryAccounts": {"urn:ietf:params:jmap:mail": ACCOUNT},
                 },
             )
@@ -96,16 +102,24 @@ class FakeJmap:
 
     def Email_get(self, args, results):
         ids = args["ids"] if "ids" in args else results[args["#ids"]["resultOf"]][1]["ids"]
+        if "textBody" in args["properties"]:
+            self.downloaded += ids
         return {"list": [self.emails[i] for i in ids]}
 
     def Email_set(self, args, results):
+        self.sets += 1
+        refused = {}
         for jid, patch in (args.get("update") or {}).items():
-            self.emails[jid]["mailboxIds"] = patch["mailboxIds"]
+            if jid in self.refuse:
+                refused[jid] = {"type": "forbidden"}
+            elif jid not in self.ignore:
+                self.emails[jid]["mailboxIds"] = patch["mailboxIds"]
         created = {}
         for key, draft in (args.get("create") or {}).items():
             self.submitted.append(draft)
             created[key] = {"id": f"sent-{len(self.submitted)}"}
-        return {"updated": {k: None for k in args.get("update") or {}}, "created": created}
+        updated = {k: None for k in args.get("update") or {} if k not in refused}
+        return {"updated": updated, "notUpdated": refused or None, "created": created}
 
     def Identity_get(self, args, results):
         return {"list": [{"id": "id1", "email": "books@example.com"}]}
@@ -237,6 +251,93 @@ def test_held_mail_says_why(japp, cli):
     assert report["subject"] == "Books: 1 added, 0 questions, 3 problems (attic)"
     assert "allowed senders" in report["body"]
     assert "{" not in report["body"] and "repeated failures" not in report["body"]
+
+
+def _acked(japp):
+    return {
+        r["message_id"].split("@")[0]: r["acked"]
+        for r in japp.db.all("SELECT message_id, acked FROM feed_receipts")
+    }
+
+
+@pytest.mark.parametrize("cause", ["missing folder", "read-only token"])
+def test_impossible_moves_do_not_stop_the_run(japp, cause):
+    s, cfg = japp.server, japp.config.data["feeds"]["mail"]
+    if cause == "missing folder":
+        cfg["processed_mailbox"] = cfg["quarantine_mailbox"] = "Books/nope"
+    else:
+        s.read_only = True
+    s.add("e1", "9780261102217")
+    s.add("e2", "", dmarc="fail")
+    s.add("e3", "9781526622426")
+    f = process(japp)["feeds"][0]
+    assert (f["processed"], f["quarantined"]) == (2, 1)
+    (warning,) = f["warnings"]
+    assert warning.startswith("3 handled messages could not be moved")
+    assert ("not found" if cause == "missing folder" else "read-only") in warning
+    assert _acked(japp) == {"e1": 0, "e2": 0, "e3": 0} and s.sets == 0
+    event = japp.db.one("SELECT data FROM events WHERE action = 'feed.ack_failed'")
+    assert all(f"{m}@mail.example.com" in event["data"] for m in ("e1", "e2", "e3"))
+
+    before = [r["updated"] for r in japp.db.all("SELECT updated FROM feed_receipts")]
+    s.read_only = False
+    cfg["processed_mailbox"], cfg["quarantine_mailbox"] = "Books/processed", "Books/quarantine"
+    f = process(japp)["feeds"][0]  # moved once it is possible, and not handled again
+    assert f["warnings"] == [] and f["processed"] == 0
+    assert s.emails["e1"]["mailboxIds"] == {"mb-done": True}
+    assert s.emails["e2"]["mailboxIds"] == {"mb-q": True}
+    assert set(_acked(japp).values()) == {1}
+    assert japp.db.scalar("SELECT count(*) FROM copies") == 2
+    assert [r["updated"] for r in japp.db.all("SELECT updated FROM feed_receipts")] == before
+
+
+def test_moves_are_verified(japp):
+    s = japp.server
+    for jid in ("refused", "ignored", "fine"):
+        s.add(jid, "")
+    s.refuse, s.ignore = {"refused"}, {"ignored"}
+    f = process(japp)["feeds"][0]
+    assert f["processed"] == 3 and len(f["warnings"]) == 2
+    assert _acked(japp) == {"refused": 0, "ignored": 0, "fine": 1}
+    s.refuse = s.ignore = set()
+    assert process(japp)["feeds"][0]["warnings"] == []
+    assert set(_acked(japp).values()) == {1}
+
+
+def test_release_survives_a_failed_move(japp):
+    s = japp.server
+    s.read_only = True
+    s.add("e1", "9780261102217", sender="sam@example.com")
+    process(japp)
+    japp.config.data["feeds"]["mail"]["senders"].append("sam@example.com")
+    res = release(japp, "e1@mail.example.com")
+    assert res["released"] and "read-only" in res["warnings"][0]
+
+
+def test_handled_mail_is_not_downloaded_again(japp):
+    """With a read-only token, mail stays in the folder until a person deletes it."""
+    s = japp.server
+    s.read_only = True
+    for key in ("processed_mailbox", "quarantine_mailbox"):
+        del japp.config.data["feeds"]["mail"][key]
+    s.add("e1", "9780261102217")
+    s.add("e2", "", dmarc="fail")
+    assert process(japp)["feeds"][0]["warnings"] == []
+    s.downloaded.clear()
+    s.add("e3", "9781526622426")
+    s.add("e3-copy", "9781526622426")  # the same message twice in the folder
+    s.emails["e3-copy"]["messageId"] = s.emails["e3"]["messageId"]
+    f = process(japp)["feeds"][0]
+    assert s.downloaded == ["e3"]
+    assert (f["processed"], f["skipped"], f["held"]) == (1, 1, 1)
+    assert f["messages"][0]["message_id"] == "e2@mail.example.com"
+
+    old = s.emails.pop("e1")  # deleted by hand, then restored
+    assert process(japp)["feeds"][0]["skipped"] == 1
+    s.emails["e1"] = old
+    assert process(japp)["feeds"][0]["processed"] == 0
+    assert s.downloaded == ["e3"] and s.sets == 0
+    assert japp.db.scalar("SELECT count(*) FROM copies") == 2
 
 
 @pytest.mark.parametrize("moved", [True, False])

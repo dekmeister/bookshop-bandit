@@ -35,7 +35,8 @@ def _feed_text(f: dict) -> str:
             )
         else:
             lines.append("  " + sentence({**p, "status": p["outcome"]}))
-    return "\n".join(lines + [f"  {sentence(m)}" for m in f["messages"]])
+    lines += [f"  {sentence(m)}" for m in f["messages"]]
+    return "\n".join(lines + [f"  warning: {w}" for w in f["warnings"]])
 
 
 def register(app: typer.Typer) -> None:
@@ -111,6 +112,7 @@ def register(app: typer.Typer) -> None:
             ) + (f" ({res['notes']})" if res["notes"] else "")
         else:
             text = f"not released: {sentence(res['message'])}"
+        text = "\n".join([text, *(f"warning: {w}" for w in res["warnings"])])
         emit(res, text, code=EXIT_OK if res["released"] else EXIT_STAGED)
 
     nt = typer.Typer(help="Outbound notifications.", no_args_is_help=True)

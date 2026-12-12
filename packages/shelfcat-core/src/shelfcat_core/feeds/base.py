@@ -58,12 +58,17 @@ class FeedSource(Protocol):
     def fetch(self, cursor: str | None) -> Iterable[Envelope]: ...
 
     def ack(self, message_id: str, outcome: str) -> None:
-        """Called only after the outcome is committed. outcome: processed|quarantined|unrouted."""
+        """Called only after the outcome is committed. outcome: processed|quarantined|unrouted.
+
+        Raise if it did not work: it is reported, and tried again next run."""
         ...
 
     @property
     def cursor(self) -> str | None: ...
 
+    # Optional, as a pair: message_ids() -> list[str], every id in the feed, and
+    # get(message_ids) -> Iterable[Envelope]. With them, handled mail is not fetched again.
+    #
     # Optional: find(message_id) -> Envelope | None, for feeds whose ack moves quarantined
     # mail out of reach of fetch(). Without it, a release looks through fetch().
 

@@ -50,7 +50,8 @@ Tell the user about every message that was not processed: those in
 `held_mail.messages` from the context and in each feed's `messages` here (the
 same message can be in both; mention it once). Give the sender, subject, date
 and `reason`, and say whether it was quarantined, unrouted or failed. `skipped`
-only counts mail processed earlier, so it needs no mention.
+only counts mail processed earlier, so it needs no mention. Pass on any
+`warnings`; they don't affect the books.
 
 A quarantined message can be processed once its cause is corrected. The user
 makes that correction; never change the configuration yourself. If the user

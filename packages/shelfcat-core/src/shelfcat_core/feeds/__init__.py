@@ -16,7 +16,7 @@ import json
 import re
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from .. import schemas, staging, tasks, timeutil
 from ..app import App
@@ -31,6 +31,7 @@ register_builtin("shelfcat.notifiers", "file", "shelfcat_core.feeds.filenotify:F
 register_builtin("shelfcat.notifiers", "gui", "shelfcat_core.feeds.guinotify:GuiNotifier")
 
 MAX_FAILURES = 3
+HANDLED = ("processed", "quarantined", "unrouted")  # final: never fetched or handled again
 _LABELS = {
     "quarantined": "quarantined",
     "unrouted": "not processed",
@@ -357,7 +358,46 @@ def _machine(
     return out
 
 
-def _work(app: App, source, cfg: dict[str, Any], env: Envelope, *, release: bool = False) -> str:
+class _Acks:
+    """Acks messages. A failed one is noted and tried again next run: the receipt already
+    stops the message being handled twice, so nothing depends on it being moved."""
+
+    def __init__(self, app: App, source, feed: str):
+        self.app, self.source, self.feed = app, source, feed
+        self.failed: dict[str, list[str]] = {}  # error -> message ids
+
+    def ack(self, message_id: str, outcome: str) -> None:
+        try:
+            self.source.ack(message_id, outcome)
+        except Exception as e:  # noqa: BLE001 - must not stop the run
+            self.failed.setdefault(_plain(str(e))[:300] or type(e).__name__, []).append(message_id)
+            return
+        # 'updated' is left alone: reports use it to find new problems
+        key = {"feed": self.feed, "message_id": message_id}
+        with self.app.write() as db:
+            db.update("feed_receipts", key, {"acked": 1})
+
+    def finish(self) -> list[str]:
+        """Log the failures of this run; return a warning for each cause."""
+        for error, ids in self.failed.items():
+            with self.app.write():
+                self.app.log(
+                    "feed.ack_failed",
+                    "feed",
+                    self.feed,
+                    {"error": error, "message_ids": ids},
+                    source=f"feed:{self.feed}",
+                )
+        return [
+            f"{len(ids)} handled message{'s' if len(ids) != 1 else ''} could not be moved,"
+            f" will try again next run: {error}"
+            for error, ids in self.failed.items()
+        ]
+
+
+def _work(
+    app: App, acks: _Acks, cfg: dict[str, Any], env: Envelope, *, release: bool = False
+) -> str:
     """Handle one message that passed the checks, record the outcome, then ack it."""
     receipt = _receipt(app, env.feed, env.message_id) or {}
     attempts = receipt.get("attempts", 0) + 1
@@ -371,8 +411,7 @@ def _work(app: App, source, cfg: dict[str, Any], env: Envelope, *, release: bool
         _set_receipt(app, env, status=status, error=str(e)[:500] or type(e).__name__)
         _log(app, env, status, {"error": str(e)[:300]})
         if status == "quarantined":
-            source.ack(env.message_id, "quarantined")
-            _set_receipt(app, env, acked=1)
+            acks.ack(env.message_id, "quarantined")
         return status
     _set_receipt(
         app,
@@ -388,8 +427,7 @@ def _work(app: App, source, cfg: dict[str, Any], env: Envelope, *, release: bool
         "kind": result["kind"],
     }
     _log(app, env, "processed", {**data, "released": True} if release else data)
-    source.ack(env.message_id, "processed")  # only after commit
-    _set_receipt(app, env, acked=1)
+    acks.ack(env.message_id, "processed")  # only after commit
     return "processed"
 
 
@@ -430,11 +468,13 @@ def release(app: App, message_id: str, feed: str | None = None) -> dict[str, Any
     outcome = classify(app, cfg, env)
     if outcome != "processed":
         now = {**receipt, "status": outcome, "error": _checks(env)}
-        return {"released": False, "message": describe(now)}
-    status = _work(app, source, cfg, env, release=True)
+        return {"released": False, "message": describe(now), "warnings": []}
+    acks = _Acks(app, source, name)
+    status = _work(app, acks, cfg, env, release=True)
+    warnings = acks.finish()
     receipt = _receipt(app, name, message_id)
     if status != "processed":
-        return {"released": False, "message": describe(receipt)}
+        return {"released": False, "message": describe(receipt), "warnings": warnings}
     return {
         "released": True,
         "feed": name,
@@ -443,6 +483,7 @@ def release(app: App, message_id: str, feed: str | None = None) -> dict[str, Any
         "item_ids": json.loads(receipt["ingest_item_ids"]),
         "task_ids": json.loads(receipt["task_ids"]),
         "notes": receipt["error"],
+        "warnings": warnings,
     }
 
 
@@ -452,9 +493,23 @@ def _find(source, message_id: str) -> Envelope | None:
     return next((e for e in source.fetch(None) if e.message_id == message_id), None)
 
 
+def _incoming(source, cursor: str | None, handled) -> tuple[list[str], Iterable[Envelope]]:
+    """Ids of handled messages still in the feed, and the other messages. A feed that can list
+    its ids is not asked for the handled ones again."""
+    if hasattr(source, "message_ids"):
+        ids = source.message_ids()
+        return [i for i in ids if i in handled], source.get([i for i in ids if i not in handled])
+    envs = list(source.fetch(cursor))
+    return (
+        [e.message_id for e in envs if e.message_id in handled],
+        [e for e in envs if e.message_id not in handled],
+    )
+
+
 def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict[str, Any]:
     """Handle new mail. Per feed: counts for this run, ``skipped`` (processed earlier), ``held``
-    (quarantined or unrouted earlier, still in the feed) and the ``messages`` not processed."""
+    (quarantined or unrouted earlier, still in the feed), the ``messages`` not processed, and
+    ``warnings`` about handled messages that could not be moved."""
     names = [feed] if feed else sorted(feed_configs(app))
     summary: dict[str, Any] = {"feeds": []}
     for name in names:
@@ -465,18 +520,29 @@ def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict
         counts |= {"skipped": 0, "held": 0}
         plan = []
         messages = []
-        for env in source.fetch(cursor):
-            receipt = _receipt(app, name, env.message_id)
-            if receipt and receipt["status"] in ("processed", "quarantined", "unrouted"):
-                if receipt["status"] == "processed":
-                    counts["skipped"] += 1
-                else:
-                    counts["held"] += 1
-                    messages.append(describe(receipt))
-                if not dry_run and not receipt["acked"]:
-                    source.ack(env.message_id, receipt["status"])
-                    _set_receipt(app, env, acked=1)
+        acks = _Acks(app, source, name)
+        handled = {
+            r["message_id"]: dict(r)
+            for r in app.db.all(
+                "SELECT * FROM feed_receipts WHERE feed = ? AND status IN (?, ?, ?)",
+                (name, *HANDLED),
+            )
+        }
+        present, new = _incoming(source, cursor, handled)
+        for mid in present:
+            receipt = handled[mid]
+            if receipt["status"] == "processed":
+                counts["skipped"] += 1
+            else:
+                counts["held"] += 1
+                messages.append(describe(receipt))
+            if not dry_run and not receipt["acked"]:
+                acks.ack(mid, receipt["status"])
+        seen = set()
+        for env in new:
+            if env.message_id in seen:  # delivered twice
                 continue
+            seen.add(env.message_id)
             outcome = classify(app, cfg, env)
             if dry_run:
                 info = describe(
@@ -506,11 +572,10 @@ def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict
                 _set_receipt(app, env, status=outcome, error=_checks(env))
                 messages.append(describe(_receipt(app, name, env.message_id)))
                 _log(app, env, outcome, {"sender": env.sender})
-                source.ack(env.message_id, outcome)
-                _set_receipt(app, env, acked=1)
+                acks.ack(env.message_id, outcome)
                 counts[outcome] += 1
                 continue
-            status = _work(app, source, cfg, env)
+            status = _work(app, acks, cfg, env)
             if status != "processed":
                 messages.append(describe(_receipt(app, name, env.message_id)))
             counts[status] += 1
@@ -520,7 +585,7 @@ def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                     (_cursor_key(name), source.cursor),
                 )
-        entry = {"feed": name, **counts, "messages": messages}
+        entry = {"feed": name, **counts, "messages": messages, "warnings": acks.finish()}
         if dry_run:
             entry["plan"] = plan
         summary["feeds"].append(entry)

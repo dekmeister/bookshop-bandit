@@ -2,7 +2,9 @@
 
 Feed: ``Email/query`` on the instance mailbox, ``Email/get`` plus blob download
 for attachments, ``Email/set`` to move processed mail. Notifier:
-``EmailSubmission/set``. The API token needs mail scope only.
+``EmailSubmission/set``. The API token needs mail scope only, and the feed works
+with a read-only one: leave the ``*_mailbox`` settings below unset and mail stays
+where it is. Receipts in the database, not folders, say what has been handled.
 
 Sender authenticity: DMARC pass in Authentication-Results, sender on the
 allow-list (if one is configured), and the secret token in the plus-address
@@ -13,8 +15,8 @@ Config (config.toml):
     [feeds.mail]
     plugin = "jmap"
     mailbox = "Books/attic"          # filed here by a mail rule
-    processed_mailbox = "Books/processed"
-    quarantine_mailbox = "Books/quarantine"
+    processed_mailbox = "Books/processed"    # optional, needs write access
+    quarantine_mailbox = "Books/quarantine"  # optional, needs write access
     senders = ["alex@example.com"]
     require_route = false
     default_location = "Attic/Study"
@@ -193,28 +195,41 @@ class JmapFeed:
         return self._boxes[path]
 
     def fetch(self, cursor: str | None) -> Iterable[Envelope]:
+        return self.get(self.message_ids())  # no cursor: receipts say what has been handled
+
+    def message_ids(self) -> list[str]:
+        """The Message-ID of everything in the feed mailbox, without downloading the mail."""
         inbox = self._box("mailbox")
         if not inbox:
             raise UsageError(f"feed {self.name}: set mailbox")
-        # Every id first: acking moves mail out of the mailbox, which would shift later pages.
-        # The cursor is not needed, because receipts already say what has been handled.
-        ids = self._message_ids(inbox)
-        for n in range(0, len(ids), PAGE):
-            for email in self._get(ids[n : n + PAGE]):
-                yield self._envelope(email)
+        self._jmap_ids = self._scan(inbox)
+        return list(self._jmap_ids)
+
+    def get(self, message_ids: list[str]) -> Iterable[Envelope]:
+        ids = [self._jmap_ids[m] for m in message_ids]
+        for email in self._get(ids, PROPERTIES):
+            yield self._envelope(email)
 
     def find(self, message_id: str) -> Envelope | None:
         """One message, from the feed mailbox or the quarantine mailbox, checked afresh."""
         for box in (self._box("mailbox"), self._box("quarantine_mailbox")):
-            ids = self._message_ids(box) if box else []
-            for n in range(0, len(ids), PAGE):
-                for e in self._get(ids[n : n + PAGE], ["id", "messageId"]):
-                    if _message_id(e) == message_id:
-                        return self._envelope(self._get([e["id"]])[0])
+            jid = self._scan(box).get(message_id) if box else None
+            if jid:
+                self._jmap_ids[message_id] = jid
+                return next(iter(self.get([message_id])), None)
         return None
 
-    def _message_ids(self, box: str) -> list[str]:
-        """Every message in a mailbox, oldest first. The server may return short pages."""
+    def _scan(self, box: str) -> dict[str, str]:
+        """Message-ID -> JMAP id for a whole mailbox, oldest first."""
+        out: dict[str, str] = {}
+        for email in self._get(self._query(box), ["id", "messageId"]):
+            out.setdefault(_message_id(email), email["id"])
+        return out
+
+    def _query(self, box: str) -> list[str]:
+        """Every JMAP id in a mailbox, oldest first. The server may return short pages.
+
+        All pages are read before any mail is moved, as moving it would shift later pages."""
         ids: list[str] = []
         while True:
             args = {
@@ -229,15 +244,16 @@ class JmapFeed:
                 return list(dict.fromkeys(ids))
             ids += page
 
-    def _get(self, ids: list[str], properties: list[str] = PROPERTIES) -> list[dict[str, Any]]:
-        args = {
-            "accountId": self.client.account,
-            "ids": ids,
-            "properties": properties,
-            "fetchTextBodyValues": "bodyValues" in properties,
-            "maxBodyValueBytes": 200000,
-        }
-        return self.client.call([["Email/get", args, "g"]])[0][1]["list"]
+    def _get(self, ids: list[str], properties: list[str]) -> Iterable[dict[str, Any]]:
+        for n in range(0, len(ids), PAGE):
+            args = {
+                "accountId": self.client.account,
+                "ids": ids[n : n + PAGE],
+                "properties": properties,
+                "fetchTextBodyValues": "bodyValues" in properties,
+                "maxBodyValueBytes": 200000,
+            }
+            yield from self.client.call([["Email/get", args, "g"]])[0][1]["list"]
 
     def _envelope(self, e: dict[str, Any]) -> Envelope:
         sender = ((e.get("from") or [{}])[0].get("email") or "").lower()
@@ -270,7 +286,6 @@ class JmapFeed:
                 )
             )
         mid = _message_id(e)
-        self._jmap_ids[mid] = e["id"]
         return Envelope(
             feed=self.name,
             message_id=mid,
@@ -294,21 +309,25 @@ class JmapFeed:
         if not target:
             return  # leave it where it is
         acct = self.client.account
+        if self.client.session.get("accounts", {}).get(acct, {}).get("isReadOnly"):
+            raise UsageError("the JMAP token is read-only, so mail cannot be moved")
         jid = self._jmap_ids.get(message_id)
         if not jid:
-            return  # not fetched in this run; it will be acked when next seen
-        self.client.call(
+            raise ProviderError("the message was not found in the feed")
+        patch = {"mailboxIds": {target: True}, "keywords/$seen": True}
+        done, now = self.client.call(
             [
-                [
-                    "Email/set",
-                    {
-                        "accountId": acct,
-                        "update": {jid: {"mailboxIds": {target: True}, "keywords/$seen": True}},
-                    },
-                    "s",
-                ]
+                ["Email/set", {"accountId": acct, "update": {jid: patch}}, "s"],
+                ["Email/get", {"accountId": acct, "ids": [jid], "properties": ["mailboxIds"]}, "g"],
             ]
         )
+        refused = (done[1].get("notUpdated") or {}).get(jid)
+        if refused:
+            why = refused.get("description") or refused.get("type")
+            raise ProviderError(f"the server refused to move the message: {why}")
+        # look at where it is now, rather than trust that it moved
+        if [e.get("mailboxIds") for e in now[1]["list"]] != [{target: True}]:
+            raise ProviderError("the message is not in the target mailbox after the move")
 
 
 class JmapNotifier:
