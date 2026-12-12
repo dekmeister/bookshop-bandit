@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import sqlite3
 from typing import Any
 
 from . import locations, timeutil
@@ -33,6 +34,7 @@ ENTITY_TABLES = {
     "tag_group": "tag_groups",
 }
 VISIBILITIES = ("public", "private")
+COPY_STATUSES = ("present", "missing", "removed", "transferred")
 ACTIVE_COPY = ("present", "missing")  # copies that count as "held"
 
 EDITABLE: dict[str, dict[str, type]] = {
@@ -66,6 +68,13 @@ EDITABLE: dict[str, dict[str, type]] = {
     "author": {"name": str, "sort_name": str, "ol_author_key": str, "wikidata_qid": str},
     "publisher": {"name": str, "wikidata_qid": str, "parent_id": str},
     "series": {"name": str, "ol_series_key": str},
+}
+REQUIRED = {  # columns an edit may change but never clear
+    "work": ("title",),
+    "copy": ("status",),
+    "author": ("name", "sort_name"),
+    "publisher": ("name",),
+    "series": ("name",),
 }
 
 
@@ -671,6 +680,8 @@ def edit(app: App, entity_id: str, assignments: dict[str, str]) -> dict[str, Any
                 f"cannot edit {entity}.{field}; editable: {', '.join(sorted(allowed))}"
             )
         if raw in ("", "null", "none"):
+            if field in REQUIRED.get(entity, ()):
+                raise UsageError(f"{entity}.{field} cannot be empty")
             values[field] = None
         elif allowed[field] is int:
             try:
@@ -679,12 +690,8 @@ def edit(app: App, entity_id: str, assignments: dict[str, str]) -> dict[str, Any
                 raise UsageError(f"{field} must be a whole number") from e
         else:
             values[field] = raw
-    if (
-        entity == "copy"
-        and "status" in values
-        and values["status"] not in ("present", "missing", "removed", "transferred")
-    ):
-        raise UsageError("status must be present, missing, removed or transferred")
+    if entity == "copy" and "status" in values and values["status"] not in COPY_STATUSES:
+        raise UsageError(f"status must be one of {', '.join(COPY_STATUSES)}")
     if entity == "edition" and values.get("isbn13"):
         isbn = normalise_isbn(values["isbn13"])
         if not isbn:
@@ -703,7 +710,10 @@ def edit(app: App, entity_id: str, assignments: dict[str, str]) -> dict[str, Any
     with app.write() as db:
         if "updated" in row:
             values["updated"] = timeutil.now()
-        db.update(table, {"id": entity_id}, values)
+        try:
+            db.update(table, {"id": entity_id}, values)
+        except sqlite3.IntegrityError as e:
+            raise UsageError(f"another {entity} already has that value ({e})") from e
         if entity == "work" and "title" in values:
             refresh_match_key(app, entity_id)
         if entity == "author":

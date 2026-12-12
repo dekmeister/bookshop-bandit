@@ -9,7 +9,7 @@ from typing import List, Optional
 
 import typer
 
-from shelfcat_core import staging, tasks
+from shelfcat_core import photos, staging, tasks
 from shelfcat_core.errors import EXIT_STAGED, UsageError
 
 from ..output import emit, get_app
@@ -240,3 +240,33 @@ def register(app: typer.Typer) -> None:
 
         res = evaluate_dataset(get_app(), dataset, use_ocr=ocr)
         emit(res, lambda d: json.dumps(d["summary"], indent=2))
+
+    pho = typer.Typer(help="Shelf photos and their regions.", no_args_is_help=True)
+    app.add_typer(pho, name="photos")
+
+    @pho.command("list")
+    def photos_list() -> None:
+        """List photos, newest first, with open question counts."""
+        rows = photos.list_photos(get_app())
+        emit(
+            {"photos": rows},
+            lambda d: "\n".join(
+                f"{r['number']}. {r['location'] or 'no location'}  {r['taken_at'] or r['created']}"
+                f"  {r['regions']} regions, {r['open']} open  {r['id']}"
+                for r in rows
+            )
+            or "no photos",
+        )
+
+    @pho.command("show")
+    def photos_show(photo_id: str) -> None:
+        """Show a photo's numbered regions and what became of each."""
+        res = photos.show_photo(get_app(), photo_id)
+        emit(
+            {"photo": res},
+            lambda d: "\n".join(
+                f"{r['index']}. {r['kind']} [{r['state']}] {r['ocr_text'] or ''}"
+                for r in res["regions"]
+            )
+            or "no regions",
+        )

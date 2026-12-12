@@ -79,9 +79,12 @@ def is_single_match(ranked: list[Candidate], threshold: float, margin: float) ->
 def candidate_summary(c: Candidate) -> dict[str, Any]:
     return {
         "title": c.title,
+        "subtitle": c.subtitle,
         "authors": [a.name for a in c.authors],
         "year": c.year,
         "format": c.format,
         "isbn13": c.isbn13,
+        "series": c.series,
+        "series_index": c.series_index,
         "score": c.score,
     }

@@ -293,6 +293,7 @@ def view(
         "location": locations.path_of(app, raw.get("location_id")),
         "candidates": [{"number": i, **candidate_summary(c)} for i, c in enumerate(cands, 1)],
         "copy_id": r["copy_id"],
+        "photo": _photo_of(app, r, raw),
     }
     if number is not None:
         out["number"] = number
@@ -303,6 +304,27 @@ def view(
     if r["resolution"]:
         out["resolution"] = json.loads(r["resolution"])
     return out
+
+
+def _photo_of(app: App, row: Any, raw: dict[str, Any]) -> dict[str, Any] | None:
+    """Where the item was seen: photo, region number, crop and overview paths."""
+    if not raw.get("photo_id"):
+        return None
+    photo = app.db.one("SELECT id, prep_dir FROM photos WHERE id = ?", (raw["photo_id"],))
+    if not photo:
+        return None
+    region = app.db.one(
+        "SELECT idx, crop_path FROM photo_regions WHERE photo_id = ? AND (id = ? OR ingest_item_id = ?)",
+        (photo["id"], row["source_ref"], row["id"]),
+    )
+    return {
+        "photo_id": photo["id"],
+        "region": region["idx"] if region else None,
+        "crop": str(app.root / region["crop_path"]) if region and region["crop_path"] else None,
+        "overview": (
+            str(app.root / photo["prep_dir"] / "overview.jpg") if photo["prep_dir"] else None
+        ),
+    }
 
 
 def list_items(app: App, status: str | None = "open") -> list[dict[str, Any]]:
@@ -418,12 +440,16 @@ def resolve(
     set_fields = set_fields or {}
 
     chosen: Candidate | None = None
+    lookup_failed: str | None = None
     if isbn:
         item.isbn = isbn
         item.barcode = None
         a = assess(app, item, item_id=item_id)
-        cands = a.candidates
         chosen = a.chosen
+        if a.pending_reason:
+            lookup_failed = a.pending_reason  # keep the candidates already found
+        else:
+            cands = a.candidates
     elif manual:
         title = set_fields.get("title") or item.title
         if not title:
@@ -433,8 +459,16 @@ def resolve(
             authors = [x.strip() for x in given.split(";") if x.strip()]
         else:
             authors = list(item.authors)
+        isbn13 = raw.get("isbn13")  # a scanned ISBN no provider knows still identifies the book
+        if set_fields.get("isbn13"):
+            isbn13 = normalise_isbn(set_fields["isbn13"])
+            if not isbn13:
+                raise UsageError(f"'{set_fields['isbn13']}' is not a valid ISBN")
         chosen = Candidate(
-            provider="manual", title=title, authors=[AuthorRef(name=n) for n in authors]
+            provider="manual",
+            title=title,
+            authors=[AuthorRef(name=n) for n in authors],
+            isbn13=isbn13,
         )
     elif pick:
         if not 1 <= pick <= len(cands):
@@ -446,23 +480,32 @@ def resolve(
     if chosen is not None:
         chosen = chosen.model_copy(deep=True)
         for field in ("year", "pages"):
-            if set_fields.get(field):
-                setattr(chosen, field, int(set_fields[field]))
+            if set_fields.get(field) is not None:  # an empty value clears the field
+                try:
+                    setattr(chosen, field, int(set_fields[field]) if set_fields[field] else None)
+                except ValueError as e:
+                    raise UsageError(f"{field} must be a whole number") from e
         for field in ("format", "subtitle", "series", "series_index", "language"):
-            if set_fields.get(field):
-                setattr(chosen, field, set_fields[field])
+            if set_fields.get(field) is not None:
+                setattr(chosen, field, set_fields[field] or None)
         if set_fields.get("title") and not manual:
             chosen.title = set_fields["title"]
 
     loc_id = raw.get("location_id")
-    problems = []
-    if chosen is None:
+    problems, codes = [], []  # people read the text; presenters and agents branch on the codes
+    if lookup_failed:
+        problems.append(f"the ISBN lookup failed, try again later: {lookup_failed}")
+        codes.append("lookup_failed")
+    elif chosen is None:
         problems.append("choose a candidate (--pick N), give an ISBN, or enter it manually")
+        codes.append("candidate")
     if not loc_id:
         problems.append("give a location (--location)")
+        codes.append("location")
     dup = cat.duplicate_info(app, chosen) if chosen else None
     if dup and not item.confirm_duplicate:
         problems.append("already held: confirm a second copy (--confirm-duplicate) or reject")
+        codes.append("confirm_duplicate")
 
     with app.write() as db:
         db.update(
@@ -492,6 +535,9 @@ def resolve(
     out = view(app, item_id)
     if problems:
         out["needs"] = problems
+        out["needs_codes"] = codes
+        if "confirm_duplicate" in codes:
+            out["duplicate"] = dup
     return out
 
 

@@ -14,6 +14,7 @@ members = ["packages/*"]
 [tool.uv.sources]
 shelfcat-core = { workspace = true }
 shelfcat = { workspace = true }
+shelfcat-gui = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -21,6 +22,7 @@ dev = [
     "black>=24",
     "shelfcat-core",
     "shelfcat[vision]",
+    "shelfcat-gui",
 ]
 
 [tool.pytest.ini_options]

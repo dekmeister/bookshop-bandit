@@ -85,6 +85,37 @@ def flat(app: App) -> list[dict[str, Any]]:
     return out
 
 
+def contents(app: App, loc: str | None) -> dict[str, Any]:
+    """Held copies at a location and everything below it; ``None`` lists copies with no location."""
+    from .catalogue import ACTIVE_COPY
+
+    if loc is None:
+        lid, where, params = None, "c.location_id IS NULL", []
+    else:
+        lid = resolve(app, loc)
+        params = descendants(app, lid)
+        where = f"c.location_id IN ({', '.join('?' * len(params))})"
+    rows = app.db.all(
+        "SELECT c.id, c.status, c.shelf_position, c.location_id, w.id AS work_id, w.title,"
+        " e.isbn13, e.year, e.format,"
+        " (SELECT a.name FROM work_authors wa JOIN authors a ON a.id = wa.author_id"
+        "   WHERE wa.work_id = w.id ORDER BY wa.position, a.sort_name LIMIT 1) AS author"
+        " FROM copies c JOIN editions e ON e.id = c.edition_id JOIN works w ON w.id = e.work_id"
+        f" WHERE {where} AND c.status IN {ACTIVE_COPY} ORDER BY w.title, c.id",
+        params,
+    )
+    paths = {r["location_id"] for r in rows}
+    paths = {p: path_of(app, p) for p in paths}
+    return {
+        "id": lid,
+        "path": path_of(app, lid),
+        "copies": [
+            {"number": n, **dict(r), "location": paths[r["location_id"]]}
+            for n, r in enumerate(rows, 1)
+        ],
+    }
+
+
 def profile_aliases(app: App) -> dict[str, str]:
     return {fold(k): v for k, v in (app.config.profile.get("aliases") or {}).items()}
 
@@ -189,8 +220,15 @@ def add(app: App, path: str, kind: str | None = None) -> dict[str, Any]:
 
 def rename(app: App, loc: str, new_name: str) -> dict[str, Any]:
     lid = resolve(app, loc)
-    if "/" in new_name:
-        raise UsageError("a location name cannot contain '/'")
+    new_name = new_name.strip()
+    if not new_name or "/" in new_name:
+        raise UsageError("a location name cannot be empty or contain '/'")
+    if app.db.one(
+        "SELECT 1 FROM locations s JOIN locations me ON me.id = ? AND s.parent_id IS me.parent_id"
+        " WHERE s.id != me.id AND s.name = ? COLLATE NOCASE",
+        (lid, new_name),
+    ):
+        raise UsageError(f"there is already a '{new_name}' beside it")
     with app.write() as db:
         old = path_of(app, lid)
         db.update("locations", {"id": lid}, {"name": new_name, "updated": timeutil.now()})

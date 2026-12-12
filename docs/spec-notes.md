@@ -1,7 +1,7 @@
 # Spec review notes and implementation decisions
 
 Notes from reviewing SPEC.md (Dec 12, 2026) while building the MVP
-(M1, M4, M3, M5). Each item says what the spec left open or inconsistent and
+(M1, M4, M3, M5) and M6. Each item says what the spec left open or inconsistent and
 what was decided. Items marked **question** need an owner decision.
 
 ## Inconsistencies found in the spec
@@ -149,3 +149,32 @@ what was decided. Items marked **question** need an owner decision.
   set; committing it to git is left to the operator.
 - **Extra commands**: `reports preview`, `reports list`, `stage retry`,
   `tasks show`, `instance rename`, `tags value add`.
+
+## M6: desktop editor
+
+- **Audit screen**: listed under "Editor GUI" but also under M7, and it needs the
+  `audit` commands. Left for M7.
+- **Publish preview only previews.** The spec names the screen for what the next
+  snapshot changes; pushing stays a deliberate `shelfcat publish`.
+- **`s` skip is not the answer "skip".** In the GUI `s` leaves an item staged
+  (the spec lists a separate `r` reject); the short answer "skip" in a report
+  reply or `stage resolve --answer` still rejects. **question:** should the
+  answer "skip" also just leave the item?
+- **Reject asks for confirmation**, because nothing can reopen a rejected item.
+- **Polling compares the event log's append position**, not the highest event ID:
+  IDs are ordered only within one process, so another process's event could sort
+  below one already seen.
+- **Publisher parent (imprint) is not editable** in the form: the field holds an
+  internal ID, which people never type (SC-19). Use
+  `publishers edit ID parent_id=…`.
+- **PySide6-Essentials** is the dependency: the same `PySide6` modules without
+  the large add-ons.
+- **New read commands** so agents see what the screens show: `photos list`,
+  `photos show`, `locations show`. Staged items now carry `photo` (crop and
+  overview paths), and a partial `stage resolve` returns `needs_codes`.
+- **Core fixes found on the way** (they affect the CLI too): a failed network
+  lookup in `stage resolve --isbn` no longer discards the item's candidates;
+  `--manual` keeps a scanned ISBN that no provider knows; `--set field=` clears a
+  field; clearing a required field, reusing another record's unique value or a
+  non-numeric year is a usage error rather than a crash; a location cannot be
+  renamed to nothing or to a sibling's name.

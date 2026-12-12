@@ -8,6 +8,7 @@ import typer
 
 from shelfcat_core import locations as loc
 from shelfcat_core import tags as core_tags
+from shelfcat_core.errors import UsageError
 
 from ..output import emit, get_app
 
@@ -88,6 +89,25 @@ def register(app: typer.Typer) -> None:
                 for r in rows
             )
             or "no locations",
+        )
+
+    @locs.command("show")
+    def locs_show(
+        location: Optional[str] = typer.Argument(None),
+        unplaced: bool = typer.Option(False, "--unplaced", help="Copies with no location."),
+    ) -> None:
+        """List the copies held at a location and everything below it."""
+        if bool(location) == unplaced:
+            raise UsageError("give a location or --unplaced")
+        res = loc.contents(get_app(), location)
+        emit(
+            res,
+            lambda d: "\n".join(
+                f"{c['number']}. {c['title']} — {c['author'] or 'unknown author'}"
+                f"  [{c['location'] or 'no location'}]"
+                for c in res["copies"]
+            )
+            or "no copies",
         )
 
     @locs.command("add")

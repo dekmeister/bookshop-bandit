@@ -99,6 +99,14 @@ class App:
     def events_high_water(self) -> str | None:
         return self.db.scalar("SELECT max(id) FROM events")
 
+    def events_position(self) -> int:
+        """Append position of the event log: grows with every change, whichever process made it.
+
+        Cheap enough to poll. Event ids are only ordered within one process, so a
+        poller compares positions instead.
+        """
+        return self.db.scalar("SELECT max(rowid) FROM events") or 0
+
     # -- instance ------------------------------------------------------------------
     @property
     def instance(self) -> dict[str, Any]:

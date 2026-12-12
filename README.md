@@ -13,6 +13,7 @@ for review notes and the decisions taken where the spec was open.
 | --- | --- |
 | `packages/shelfcat-core` | Domain model, SQLite storage, services, normaliser, plugin ports |
 | `packages/shelfcat` | The `shelfcat` CLI (Typer), the primary interface for agents |
+| `packages/shelfcat-gui` | `shelfcat-gui`, a local desktop editor (PySide6) |
 | `schema/` | JSON Schemas: public artefact, LLM task outputs, CLI shapes |
 | `skills/` | Claude Code skills (`shelf-photo`) and shared material |
 | `docs/` | Operations, agent security, spec notes |
@@ -53,12 +54,12 @@ Config files are looked up in the instance directory first, then in
 ## Status
 
 MVP milestones done: **M1** core, **M4** staging/vision/LLM tasks, **M3**
-publish, **M5** feeds and notifications. Not yet: M6 GUI, M8 multi-instance
-extras (transfer, peers, link/unlink, more publishers and LLM providers),
-M7 audit, M2 barcode scanner sessions. The vision thresholds still need the
+publish, **M5** feeds and notifications. Since then: **M6** desktop editor. Not
+yet: M8 multi-instance extras (transfer, peers, link/unlink, more publishers and
+LLM providers), M7 audit, M2 barcode scanner sessions. The vision thresholds still need the
 labelled evaluation set (docs/vision-eval.md).
 
-Further docs: [operations](docs/operations.md), [publishing](docs/publishing.md),
+Further docs: [desktop editor](docs/gui.md), [operations](docs/operations.md), [publishing](docs/publishing.md),
 [profile](docs/profile.md), [agent security](docs/agent-security.md),
 [vision evaluation](docs/vision-eval.md), skill: [shelf-photo](skills/shelf-photo/SKILL.md).
 
