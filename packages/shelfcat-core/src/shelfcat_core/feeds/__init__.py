@@ -30,6 +30,11 @@ register_builtin("shelfcat.notifiers", "jmap", "shelfcat_core.feeds.jmap:JmapNot
 register_builtin("shelfcat.notifiers", "file", "shelfcat_core.feeds.filenotify:FileNotifier")
 
 MAX_FAILURES = 3
+_LABELS = {
+    "quarantined": "quarantined",
+    "unrouted": "not processed",
+    "failed": "failed, will retry",
+}
 _LOCATION_LINE = re.compile(r"^\s*@\s*(.+?)\s*$")
 _IMAGE_EXT = {
     "image/jpeg": ".jpg",
@@ -89,6 +94,77 @@ def _set_receipt(app: App, env: Envelope, **vals: Any) -> None:
                     **vals,
                 },
             )
+
+
+def _plain(text: str | None) -> str:
+    """Mail-supplied text on one line, without control characters."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text or "").split())
+
+
+def _reason(receipt: dict[str, Any]) -> str:
+    """Why a message was held, in plain words. ``error`` holds the checks (JSON) or an error."""
+    error = receipt["error"]
+    try:
+        checks = json.loads(error or "{}")
+    except ValueError:
+        checks = None
+    if not isinstance(checks, dict):  # handling it raised an error
+        times = receipt.get("attempts") or 1
+        return f"processing failed {times} time{'s' if times != 1 else ''}, last error: " + _plain(
+            error
+        )
+    if receipt["status"] == "unrouted":
+        if checks.get("route"):
+            return f"addressed to '{_plain(checks['route'])}', so not for this instance"
+        if "route" in checks:
+            return "the address names no instance, and this feed requires one"
+        return "not for this instance"
+    found = []
+    if "dmarc" in checks and checks["dmarc"] != "pass":
+        result = f"the result was '{checks['dmarc']}'" if checks["dmarc"] else "there was no result"
+        found.append(f"the sender's domain did not pass the DMARC check ({result})")
+    if checks.get("sender_allowed") is False:
+        found.append("the sender is not on this feed's list of allowed senders")
+    if checks.get("token_ok") is False:
+        found.append("the secret token in the address is missing or wrong")
+    return "; ".join(found) or "the sender could not be verified"
+
+
+def describe(receipt: dict[str, Any]) -> dict[str, Any]:
+    """A message that was not processed: who sent it, when, and the reason."""
+    return {
+        "feed": receipt["feed"],
+        "message_id": receipt["message_id"],
+        "status": receipt["status"],
+        "sender": _plain(receipt["sender"]),
+        "subject": _plain(receipt["subject"]),
+        "received": receipt["received"],
+        "reason": _reason(receipt),
+    }
+
+
+def sentence(message: dict[str, Any]) -> str:
+    """One line for people about a described message."""
+    return (
+        f"'{message['subject'] or '(no subject)'}' from {message['sender'] or 'an unknown sender'}"
+        f" ({message['received'][:10] or 'no date'}): "
+        f"{_LABELS[message['status']]}: {message['reason']}"
+    )
+
+
+def held_mail(app: App, limit: int = 20) -> dict[str, Any]:
+    """Mail that was received but not processed: counts, and the newest messages."""
+    where = "FROM feed_receipts WHERE status IN ('quarantined', 'unrouted', 'failed')"
+    rows = app.db.all(f"SELECT * {where} ORDER BY received DESC LIMIT ?", (limit,))
+    counts = app.db.all(f"SELECT status, count(*) AS n {where} GROUP BY status")
+    return {
+        "counts": {r["status"]: r["n"] for r in counts},
+        "messages": [describe(dict(r)) for r in rows],
+    }
+
+
+def _checks(env: Envelope) -> str:
+    return json.dumps({**env.verification, "route": env.route})
 
 
 def _route_defaults(app: App, cfg: dict[str, Any], env: Envelope) -> tuple[str | None, list[str]]:
@@ -281,40 +357,58 @@ def _machine(
 
 
 def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict[str, Any]:
+    """Handle new mail. Per feed: counts for this run, ``skipped`` (processed earlier), ``held``
+    (quarantined or unrouted earlier, still in the feed) and the ``messages`` not processed."""
     names = [feed] if feed else sorted(feed_configs(app))
     summary: dict[str, Any] = {"feeds": []}
     for name in names:
         cfg = feed_configs(app).get(name, {})
         source = build_feed(app, name)
         cursor = app.db.scalar("SELECT value FROM meta WHERE key = ?", (_cursor_key(name),))
-        counts = {"processed": 0, "quarantined": 0, "unrouted": 0, "failed": 0, "skipped": 0}
+        counts = {"processed": 0, "quarantined": 0, "unrouted": 0, "failed": 0}
+        counts |= {"skipped": 0, "held": 0}
         plan = []
+        messages = []
         for env in source.fetch(cursor):
             receipt = _receipt(app, name, env.message_id)
             if receipt and receipt["status"] in ("processed", "quarantined", "unrouted"):
-                counts["skipped"] += 1
+                if receipt["status"] == "processed":
+                    counts["skipped"] += 1
+                else:
+                    counts["held"] += 1
+                    messages.append(describe(receipt))
                 if not dry_run and not receipt["acked"]:
                     source.ack(env.message_id, receipt["status"])
                     _set_receipt(app, env, acked=1)
                 continue
             outcome = classify(app, cfg, env)
             if dry_run:
+                info = describe(
+                    {
+                        "feed": name,
+                        "message_id": env.message_id,
+                        "status": outcome,
+                        "sender": env.sender,
+                        "subject": env.subject,
+                        "received": env.received_at,
+                        "error": _checks(env),
+                    }
+                )
                 plan.append(
                     {
                         "message_id": env.message_id,
-                        "subject": env.subject,
+                        "sender": info["sender"],
+                        "subject": info["subject"],
+                        "received": env.received_at,
                         "outcome": outcome,
+                        "reason": None if outcome == "processed" else info["reason"],
                         "attachments": [a.name for a in env.attachments],
                     }
                 )
                 continue
             if outcome != "processed":
-                _set_receipt(
-                    app,
-                    env,
-                    status=outcome,
-                    error=json.dumps(env.verification) if env.verification else None,
-                )
+                _set_receipt(app, env, status=outcome, error=_checks(env))
+                messages.append(describe(_receipt(app, name, env.message_id)))
                 with app.write():
                     app.log(
                         f"feed.{outcome}",
@@ -333,7 +427,8 @@ def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict
                 result = handle(app, cfg, env)
             except Exception as e:  # noqa: BLE001 - one bad message must not stop the run
                 status = "quarantined" if attempts >= MAX_FAILURES else "failed"
-                _set_receipt(app, env, status=status, error=str(e)[:500])
+                _set_receipt(app, env, status=status, error=str(e)[:500] or type(e).__name__)
+                messages.append(describe(_receipt(app, name, env.message_id)))
                 with app.write():
                     app.log(
                         f"feed.{status}",
@@ -376,7 +471,7 @@ def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                     (_cursor_key(name), source.cursor),
                 )
-        entry = {"feed": name, **counts}
+        entry = {"feed": name, **counts, "messages": messages}
         if dry_run:
             entry["plan"] = plan
         summary["feeds"].append(entry)

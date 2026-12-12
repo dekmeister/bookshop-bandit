@@ -10,6 +10,32 @@ import typer
 from ..output import emit, get_app
 
 
+def _feed_text(f: dict) -> str:
+    """One feed's result: the counts, then every message that was not processed and why."""
+    from shelfcat_core.feeds import sentence
+
+    if "plan" in f:
+        plan = f["plan"]
+        counts = [
+            f"would be {o}: {sum(p['outcome'] == o for p in plan)}"
+            for o in ("processed", "quarantined", "unrouted")
+        ]
+    else:
+        counts = [f"{k} {f[k]}" for k in ("processed", "quarantined", "unrouted", "failed")]
+    counts += [f"already processed {f['skipped']}", f"held since an earlier run {f['held']}"]
+    lines = [f"{f['feed']}: " + ", ".join(counts)]
+    for p in f.get("plan", []):
+        if p["outcome"] == "processed":
+            files = f", attachments: {', '.join(p['attachments'])}" if p["attachments"] else ""
+            lines.append(
+                f"  '{p['subject'] or '(no subject)'}' from {p['sender']} ({p['received'][:10]}):"
+                f" would be processed{files}"
+            )
+        else:
+            lines.append("  " + sentence({**p, "status": p["outcome"]}))
+    return "\n".join(lines + [f"  {sentence(m)}" for m in f["messages"]])
+
+
 def register(app: typer.Typer) -> None:
     fd = typer.Typer(help="Asynchronous input feeds.", no_args_is_help=True)
     app.add_typer(fd, name="feeds")
@@ -56,12 +82,7 @@ def register(app: typer.Typer) -> None:
         res = process(get_app(), feed, dry_run=dry_run)
         emit(
             res,
-            lambda d: "\n".join(
-                f"{f['feed']}: processed {f['processed']}, quarantined {f['quarantined']}, unrouted {f['unrouted']}, "
-                f"failed {f['failed']}, already seen {f['skipped']}"
-                for f in d["feeds"]
-            )
-            or "no feeds configured",
+            lambda d: "\n".join(_feed_text(f) for f in d["feeds"]) or "no feeds configured",
         )
 
     @fd.command("test")
@@ -70,7 +91,7 @@ def register(app: typer.Typer) -> None:
         from shelfcat_core.feeds import process
 
         res = process(get_app(), name, dry_run=True)
-        emit(res, lambda d: json.dumps(d["feeds"][0].get("plan", []), indent=2))
+        emit(res, lambda d: _feed_text(d["feeds"][0]))
 
     nt = typer.Typer(help="Outbound notifications.", no_args_is_help=True)
     app.add_typer(nt, name="notify")

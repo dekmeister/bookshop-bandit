@@ -140,7 +140,8 @@ def test_three_failures_quarantine(fapp, monkeypatch):
         process(fapp)
     assert fapp.db.scalar("SELECT status FROM feed_receipts") == "quarantined"
     assert fapp.feed.acks == [("m1", "quarantined")]
-    assert any("quarantined" in e for e in reports.build(fapp)["errors"])
+    (error,) = reports.build(fapp)["errors"]
+    assert "quarantined: processing failed 3 times, last error: disk full" in error
 
 
 def test_unverified_sender_quarantined(fapp):
@@ -321,6 +322,30 @@ def test_report_not_resent_when_nothing_new(fapp):
         fapp, staging.IngestInput(title="Cloud Atlas", authors=["David Mitchell"])
     )  # a new question
     assert reports.send(fapp, "memory")["sent"] is True
+
+
+def test_feed_commands_list_held_mail(fapp, monkeypatch, capsys):
+    from shelfcat_cli import output
+    from shelfcat_cli.main import main
+
+    monkeypatch.setattr(output, "get_app", lambda: fapp)
+    monkeypatch.setattr("shelfcat_cli.commands.feeds.get_app", lambda: fapp)
+    fapp.feed.lose_acks = True
+    fapp.feed.add("m1", "9780261102217", subject="good")
+    fapp.feed.add("m2", "", subject="bad", verified=False, sender="eve@example.com")
+    reason = "'bad' from eve@example.com (2026-12-13): quarantined: the sender could not be"
+
+    def text(*args):
+        assert main(["feeds", *args]) == 0
+        return capsys.readouterr().out
+
+    out = text("test", "mail")
+    assert "'good' from alex@example.com (2026-12-13): would be processed" in out and reason in out
+    out = text("process")
+    assert "processed 1, quarantined 1" in out and reason in out
+    for args in (["test", "mail"], ["process"]):
+        out = text(*args)
+        assert "already processed 1, held since an earlier run 1" in out and reason in out
 
 
 def test_run_end_to_end(fapp):

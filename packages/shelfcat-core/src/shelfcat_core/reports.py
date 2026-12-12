@@ -91,6 +91,8 @@ def _question(item: dict[str, Any]) -> str:
 
 def build(app: App, channel: str = "preview") -> dict[str, Any]:
     """Collect accepted counts, numbered questions and errors since the last report."""
+    from .feeds import describe, sentence
+
     since = _last_sent(app, None if channel == "preview" else channel) or "0000"
     hwm = _last_hwm(app, None if channel == "preview" else channel)
     current_hwm = app.events_high_water() or ""
@@ -104,21 +106,19 @@ def build(app: App, channel: str = "preview") -> dict[str, Any]:
     ]
     errors = []
     for r in app.db.all(
-        "SELECT feed, sender, subject, status, error FROM feed_receipts"
+        "SELECT * FROM feed_receipts"
         " WHERE status IN ('quarantined', 'unrouted', 'failed') AND updated > ? ORDER BY updated",
         (since,),
     ):
-        what = {
-            "quarantined": "quarantined (sender not verified or repeated failures)",
-            "unrouted": "not for this instance; left unprocessed",
-            "failed": "failed; will retry",
-        }[r["status"]]
-        errors.append(
-            f"Message '{r['subject'] or '(no subject)'}' from {r['sender'] or '?'}: {what}"
-            + (f" ({r['error']})" if r["error"] and r["status"] != "unrouted" else "")
-        )
+        errors.append("Message " + sentence(describe(dict(r))))
     waiting = app.db.scalar("SELECT count(*) FROM llm_tasks WHERE status IN ('queued', 'failed')")
     inst = app.instance
+    subject = [
+        f"{accepted} added",
+        f"{len(questions)} question{'s' if len(questions) != 1 else ''}",
+    ]
+    if errors:
+        subject.append(f"{len(errors)} problem{'s' if len(errors) != 1 else ''}")
     lines = [f"{inst['display_name']} books report", ""]
     lines.append(f"Added {accepted} book{'s' if accepted != 1 else ''} since the last report.")
     if waiting:
@@ -135,8 +135,7 @@ def build(app: App, channel: str = "preview") -> dict[str, Any]:
     if errors:
         lines += ["", "Problems:"] + [f"- {e}" for e in errors]
     return {
-        "subject": f"Books: {accepted} added, {len(questions)} question{'s' if len(questions) != 1 else ''}"
-        f" ({inst['slug']})",
+        "subject": f"Books: {', '.join(subject)} ({inst['slug']})",
         "body": "\n".join(lines) + "\n",
         "accepted": accepted,
         "questions": questions,

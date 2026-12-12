@@ -10,6 +10,7 @@ import typer
 from shelfcat_core import context as core_context
 from shelfcat_core import instance as core_instance
 from shelfcat_core.config import default_instance_dir
+from shelfcat_core.feeds import sentence
 
 from ..output import emit, get_app, state
 
@@ -97,8 +98,14 @@ def _human_context(d: dict) -> str:
         f"instance {inst['slug']} ({inst['display_name']}) {inst['id']}",
         f"works: {d['counts']['works']}, copies: {d['counts']['copies']}",
         f"staged: {d['staged'] or 'none'}; tasks: {d['tasks'] or 'none'}",
-        "locations:",
     ]
+    held = d["held_mail"]
+    if held["messages"]:
+        lines.append(
+            "mail not processed: " + ", ".join(f"{n} {s}" for s, n in held["counts"].items())
+        )
+        lines += [f"  {sentence(m)}" for m in held["messages"]]
+    lines.append("locations:")
 
     def walk(nodes, depth):
         for n in nodes:

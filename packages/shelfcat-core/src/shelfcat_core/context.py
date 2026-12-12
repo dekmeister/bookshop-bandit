@@ -6,6 +6,7 @@ from typing import Any
 
 from . import instance, locations, tags
 from .app import App
+from .feeds import held_mail
 
 
 def build(app: App) -> dict[str, Any]:
@@ -34,6 +35,7 @@ def build(app: App) -> dict[str, Any]:
         },
         "staged": {},
         "tasks": {},
+        "held_mail": held_mail(app),
         "audits_due": [],
     }
     if app.db.table_exists("ingest_items"):

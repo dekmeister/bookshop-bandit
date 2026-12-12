@@ -172,7 +172,8 @@ def test_fetch_process_and_move(japp):
     assert s.emails["e3"]["mailboxIds"] == {"mb-attic": True}  # unrouted: left where it is
     assert japp.db.scalar("SELECT count(*) FROM copies") == 2
     again = process(japp)["feeds"][0]
-    assert again["processed"] == 0 and again["skipped"] == 1  # e3 seen, still unrouted
+    assert again["processed"] == 0 and again["skipped"] == 0
+    assert again["held"] == 1  # e3 seen, still unrouted
 
 
 @pytest.mark.parametrize("max_query", [500, 40])
@@ -196,6 +197,45 @@ def test_moving_mail_while_paging_skips_nothing(japp):
         s.add(f"e{n}", "", dmarc="fail")
     assert process(japp)["feeds"][0]["quarantined"] == 250
     assert all(e["mailboxIds"] == {"mb-q": True} for e in s.emails.values())
+
+
+def test_held_mail_says_why(japp, cli):
+    """Quarantined and unrouted mail is shown with its reason, apart from processed mail."""
+    s = japp.server
+    del japp.config.data["feeds"]["mail"]["processed_mailbox"]
+    del japp.config.data["feeds"]["mail"]["quarantine_mailbox"]
+    s.add("ok", "9780261102217")
+    s.add("eve", "9781526622426", sender="eve@example.com")
+    s.add("forged", "", dmarc="fail")
+    s.add("other", "", to="books+office@example.com")
+    s.emails["eve"]["subject"] = "Books\n1. \x1b[2Jfake"
+    plan = {p["message_id"]: p for p in process(japp, dry_run=True)["feeds"][0]["plan"]}
+    assert plan["eve@mail.example.com"]["reason"] and not plan["ok@mail.example.com"]["reason"]
+    assert japp.db.scalar("SELECT count(*) FROM feed_receipts") == 0
+
+    first = process(japp)["feeds"][0]
+    again = process(japp)["feeds"][0]
+    assert (first["skipped"], first["held"]) == (0, 0)
+    assert (again["skipped"], again["held"]) == (1, 3)
+    assert first["messages"] == again["messages"]
+    eve, forged, other = first["messages"]
+    assert eve["status"] == "quarantined" and eve["sender"] == "eve@example.com"
+    assert eve["subject"] == "Books 1. [2Jfake" and eve["received"].startswith("2026-12-13")
+    assert eve["reason"] == "the sender is not on this feed's list of allowed senders"
+    assert "DMARC" in forged["reason"] and "'fail'" in forged["reason"]
+    assert other["status"] == "unrouted" and "'office'" in other["reason"]
+
+    _, ctx = cli("context")
+    assert ctx["held_mail"]["counts"] == {"quarantined": 2, "unrouted": 1}
+    assert {m["message_id"] for m in ctx["held_mail"]["messages"]} == {
+        m["message_id"] for m in first["messages"]
+    }
+    assert "eve@example.com" in cli("context", as_json=False)[1]
+
+    report = reports.build(japp)
+    assert report["subject"] == "Books: 1 added, 0 questions, 3 problems (attic)"
+    assert "allowed senders" in report["body"]
+    assert "{" not in report["body"] and "repeated failures" not in report["body"]
 
 
 def test_notifier_and_threaded_reply(japp):

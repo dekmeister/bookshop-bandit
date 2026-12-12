@@ -53,6 +53,10 @@ database. The photo store (`data/photos/`) belongs in the host's own backups.
    docstring in `shelfcat_core/feeds/jmap.py`) and `run.notify = ["mail"]`.
 4. `shelfcat feeds test mail` lists what would be processed, changing nothing.
 
+Mail that was not processed is listed with its sender, subject, date and reason
+by `shelfcat feeds process`, `feeds test` and `context`, and as a problem in the
+next report.
+
 Message text is a convenience: ISBN lines, `@ Study/Case 2` to set the
 location, photos as attachments, anything else is read at the next session.
 Reply to a report with numbers: `1 yes, 2 skip, 3 hardback`.
