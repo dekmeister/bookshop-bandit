@@ -34,13 +34,15 @@ def test_init_and_instance_show(tmp_path, capsys):
 def test_exit_codes(cli):
     assert cli("locations", "add", "Attic/Study/Case 2")[0] == 0
     code, out = cli("add", "--isbn", "9781526622426", "--location", "Study/Case 2")
-    assert code == 0 and out["title"] == "Piranesi"
+    assert code == 0 and out["item"]["status"] == "accepted"
     code, out = cli("add", "--isbn", "9781526622426", "--location", "Study/Case 2")
     assert (
-        code == 3 and out["ok"] is False and out["error"]["data"]["flags"] == ["POSSIBLE_DUPLICATE"]
+        code == 3
+        and out["item"]["status"] == "staged"
+        and out["item"]["flags"] == ["POSSIBLE_DUPLICATE"]
     )
     code, out = cli("add", "--isbn", "9780000000002", "--location", "Study/Case 2")
-    assert code == 4
+    assert code == 3 and out["item"]["flags"] == ["NO_MATCH"]
     code, out = cli("add", "--isbn", "12345", "--location", "Study/Case 2")
     assert code == 2 and out["error"]["code"] == "USAGE"
     code, out = cli("add", "--isbn", "9780261102217", "--location", "Nowhere")

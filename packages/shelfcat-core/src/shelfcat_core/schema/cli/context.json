@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shelfcat.invalid/schema/cli/context.json",
+  "title": "context --json output",
+  "type": "object",
+  "required": ["ok", "instance", "locations", "profile", "thresholds", "llm_provider", "tag_groups", "counts",
+               "staged", "tasks", "audits_due"],
+  "properties": {
+    "ok": {"const": true},
+    "instance": {"type": "object", "required": ["id", "slug", "display_name", "schema_version"]},
+    "locations": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+    "profile": {"type": "object", "required": ["settings", "house_rules"],
+                "properties": {"settings": {"type": "object"}, "house_rules": {"type": "string"}}},
+    "thresholds": {"type": "object"},
+    "llm_provider": {"type": "string"},
+    "tag_groups": {"type": "array"},
+    "counts": {"type": "object", "required": ["works", "copies"]},
+    "staged": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "tasks": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "audits_due": {"type": "array"}
+  },
+  "$defs": {
+    "node": {"type": "object", "required": ["id", "name", "kind", "path", "aliases", "children"],
+             "properties": {"kind": {"enum": ["site", "room", "case", "shelf"]},
+                            "children": {"type": "array", "items": {"$ref": "#/$defs/node"}}}}
+  }
+}

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "match": {"auto_threshold": 0.85, "margin": 0.10, "top_n": 5},
+    "match": {"auto_threshold": 0.85, "margin": 0.10, "top_n": 5, "read_confidence": 0.6},
     "ingest": {"auto_accept": True, "default_location": None},
     "providers": {
         "order": ["openlibrary", "googlebooks"],

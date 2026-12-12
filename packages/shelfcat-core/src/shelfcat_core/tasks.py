@@ -1,0 +1,255 @@
+"""Persistent LLM task queue. Providers claim tasks under a lease, do them, and
+submit JSON validated against schema/llm/<kind>.json. The core never knows
+which provider ran."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+from . import schemas, timeutil
+from .app import App
+from .errors import NotFound, UsageError, ValidationError
+from .ids import uuid7
+
+KINDS = ("read_regions", "parse_text", "parse_correction", "audit_match")
+APPLIERS: dict[str, Callable[[App, dict[str, Any], dict[str, Any]], dict[str, Any]]] = {}
+
+
+def applier(kind: str):
+    def deco(fn):
+        APPLIERS[kind] = fn
+        return fn
+
+    return deco
+
+
+def enqueue(app: App, kind: str, payload: dict[str, Any], *, dedupe_key: str | None = None) -> str:
+    if kind not in KINDS:
+        raise UsageError(f"unknown task kind {kind}")
+    if dedupe_key:
+        existing = app.db.scalar("SELECT id FROM llm_tasks WHERE dedupe_key = ?", (dedupe_key,))
+        if existing:
+            return existing
+    tid = uuid7()
+    with app.write() as db:
+        db.insert(
+            "llm_tasks",
+            {
+                "id": tid,
+                "kind": kind,
+                "status": "queued",
+                "input": payload,
+                "dedupe_key": dedupe_key,
+                "created": timeutil.now(),
+            },
+        )
+        app.log("task.enqueue", "llm_task", tid, {"kind": kind})
+    return tid
+
+
+def _view(row: Any, *, with_input: bool = True) -> dict[str, Any]:
+    out = {
+        k: row[k]
+        for k in (
+            "id",
+            "kind",
+            "status",
+            "provider",
+            "attempts",
+            "lease_until",
+            "created",
+            "completed",
+            "error",
+        )
+    }
+    if with_input:
+        out["input"] = json.loads(row["input"])
+        out["output_schema"] = f"schema/llm/{row['kind']}.json"
+        out["schema"] = schemas.load(f"llm/{row['kind']}")
+    if row["output"]:
+        out["output"] = json.loads(row["output"])
+    return out
+
+
+def list_tasks(
+    app: App, kind: str | None = None, status: str | None = None
+) -> list[dict[str, Any]]:
+    sql, params = "SELECT * FROM llm_tasks WHERE 1", []
+    if kind:
+        sql += " AND kind = ?"
+        params.append(kind)
+    if status:
+        sql += " AND status = ?"
+        params.append(status)
+    else:
+        sql += " AND status != 'done'"
+    rows = app.db.all(sql + " ORDER BY created, id", params)
+    return [{"number": n, **_view(r, with_input=False)} for n, r in enumerate(rows, 1)]
+
+
+def claim(
+    app: App,
+    provider: str,
+    *,
+    kind: str | None = None,
+    interactive: bool = True,
+    exclude: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, Any] | None:
+    """Claim the oldest available task. Interactive providers also take failed tasks
+    (results that exhausted their attempts with another provider)."""
+    now = timeutil.now()
+    max_attempts = int(app.config.get("llm.max_attempts", 3))
+    lease = float(app.config.get("llm.lease_seconds", 1800))
+    statuses = "('queued', 'failed')" if interactive else "('queued')"
+    sql = (
+        f"SELECT * FROM llm_tasks WHERE (status IN {statuses}"
+        " OR (status = 'claimed' AND lease_until < ?))"
+    )
+    params: list[Any] = [now]
+    if not interactive:
+        sql += " AND attempts < ?"
+        params.append(max_attempts)
+    if kind:
+        sql += " AND kind = ?"
+        params.append(kind)
+    if exclude:
+        sql += f" AND id NOT IN ({', '.join('?' * len(exclude))})"
+        params.extend(sorted(exclude))
+    with app.write() as db:
+        row = db.one(sql + " ORDER BY created, id LIMIT 1", params)
+        if not row:
+            return None
+        db.update(
+            "llm_tasks",
+            {"id": row["id"]},
+            {
+                "status": "claimed",
+                "provider": provider,
+                "lease_until": timeutil.plus(lease),
+                "attempts": row["attempts"] + 1,
+            },
+        )
+        app.log("task.claim", "llm_task", row["id"], {"provider": provider})
+        row = db.one("SELECT * FROM llm_tasks WHERE id = ?", (row["id"],))
+    return _view(row)
+
+
+def submit(app: App, task_id: str, output: Any, *, provider: str | None = None) -> dict[str, Any]:
+    row = app.db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,))
+    if not row:
+        raise NotFound(f"no task {task_id}")
+    if row["status"] == "done":
+        raise UsageError("task is already done")
+    errs = schemas.errors(f"llm/{row['kind']}", output)
+    if errs:
+        fail(app, task_id, "invalid output: " + "; ".join(errs[:5]))
+        raise ValidationError(
+            f"output does not match schema/llm/{row['kind']}.json",
+            data={"errors": errs[:20], "task_id": task_id},
+        )
+    with app.write() as db:
+        db.update(
+            "llm_tasks",
+            {"id": task_id},
+            {
+                "status": "done",
+                "output": output,
+                "completed": timeutil.now(),
+                "lease_until": None,
+                "error": None,
+                "provider": provider or row["provider"] or app.actor,
+            },
+        )
+        app.log("task.done", "llm_task", task_id, {"kind": row["kind"]})
+        applied = (
+            APPLIERS[row["kind"]](app, json.loads(row["input"]), output)
+            if row["kind"] in APPLIERS
+            else {}
+        )
+    return {
+        "task": _view(db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,)), with_input=False),
+        "applied": applied,
+    }
+
+
+def fail(app: App, task_id: str, error: str) -> None:
+    """Record a failed attempt; back to the queue, or 'failed' once attempts are spent."""
+    max_attempts = int(app.config.get("llm.max_attempts", 3))
+    with app.write() as db:
+        row = db.one("SELECT attempts FROM llm_tasks WHERE id = ?", (task_id,))
+        status = "failed" if row["attempts"] >= max_attempts else "queued"
+        db.update(
+            "llm_tasks",
+            {"id": task_id},
+            {"status": status, "error": error[:2000], "lease_until": None},
+        )
+        app.log("task.fail", "llm_task", task_id, {"error": error[:500], "status": status})
+
+
+def retry(app: App, task_id: str) -> dict[str, Any]:
+    with app.write() as db:
+        if not db.update(
+            "llm_tasks",
+            {"id": task_id},
+            {"status": "queued", "attempts": 0, "lease_until": None, "error": None},
+        ):
+            raise NotFound(f"no task {task_id}")
+        app.log("task.retry", "llm_task", task_id)
+    return _view(app.db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,)), with_input=False)
+
+
+def get(app: App, task_id: str) -> dict[str, Any]:
+    row = app.db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,))
+    if not row:
+        raise NotFound(f"no task {task_id}")
+    return _view(row)
+
+
+# -- appliers: what a valid output does -------------------------------------------------
+@applier("read_regions")
+def _apply_read_regions(
+    app: App, payload: dict[str, Any], output: dict[str, Any]
+) -> dict[str, Any]:
+    from . import staging
+
+    regions = [
+        r
+        for r in output.get("regions", [])
+        if not r.get("not_a_book") and not r.get("same_book_as")
+    ]
+    batch = {
+        "photo_id": payload.get("photo_id"),
+        "location": payload.get("location"),
+        "regions": regions,
+        "missed": output.get("missed", []),
+        "source": payload.get("source", "vision"),
+        "tags": payload.get("tags", []),
+    }
+    if payload.get("audit_id"):
+        return {"audit_id": payload["audit_id"], "note": "audit observations arrive in M7"}
+    return staging.add_batch(app, batch)
+
+
+@applier("parse_text")
+def _apply_parse_text(app: App, payload: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
+    from . import staging
+
+    location = payload.get("location") or output.get("location")
+    items = []
+    for b in output.get("books", []):
+        items.append(
+            {
+                **{k: v for k, v in b.items() if v is not None},
+                "source_ref": payload.get("source_ref"),
+                "location": b.get("location") or location,
+            }
+        )
+    return staging.add_batch(
+        app,
+        {
+            "items": items,
+            "source": payload.get("source", "parse_text"),
+            "tags": payload.get("tags", []),
+        },
+    )

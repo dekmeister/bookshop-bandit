@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shelfcat.invalid/schema/cli/_item.json",
+  "title": "A staged or accepted ingest item",
+  "type": "object",
+  "required": ["id", "status", "state", "flags", "candidates", "input", "location", "copy_id"],
+  "properties": {
+    "id": {"type": "string"},
+    "number": {"type": "integer"},
+    "status": {"enum": ["accepted", "staged", "rejected"]},
+    "state": {"enum": ["pending", "needs_input", "accepted", "rejected"]},
+    "flags": {"type": "array", "items": {"enum": ["NO_MATCH", "MULTIPLE_CANDIDATES", "LOW_CONFIDENCE", "NO_ISBN",
+      "NO_LOCATION", "POSSIBLE_DUPLICATE", "PARTIAL_SPINE", "UNREADABLE_REGION", "AUTHOR_AMBIGUOUS",
+      "CORRECTION_CONFLICT"]}},
+    "input": {"type": "object"},
+    "location": {"type": ["string", "null"]},
+    "copy_id": {"type": ["string", "null"]},
+    "candidates": {"type": "array", "items": {
+      "type": "object", "required": ["number", "title", "authors"],
+      "properties": {"number": {"type": "integer"}, "title": {"type": "string"},
+                     "authors": {"type": "array", "items": {"type": "string"}},
+                     "year": {"type": ["integer", "null"]}, "format": {"type": ["string", "null"]},
+                     "isbn13": {"type": ["string", "null"]}, "score": {"type": ["number", "null"]}}}},
+    "needs": {"type": "array", "items": {"type": "string"}}
+  }
+}

@@ -17,6 +17,7 @@ def build(app: App) -> dict[str, Any]:
         "thresholds": {
             "match.auto_threshold": cfg.threshold("match.auto_threshold"),
             "match.margin": cfg.threshold("match.margin"),
+            "match.read_confidence": cfg.threshold("match.read_confidence"),
             "ingest.auto_accept": cfg.threshold("ingest.auto_accept"),
         },
         "llm_provider": cfg.get("llm.provider"),

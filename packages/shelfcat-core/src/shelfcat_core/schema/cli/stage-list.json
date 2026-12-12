@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shelfcat.invalid/schema/cli/stage-list.json",
+  "title": "stage list --json output",
+  "type": "object",
+  "required": ["ok", "items"],
+  "properties": {"ok": {"const": true}, "items": {"type": "array", "items": {"$ref": "_item.json"}}}
+}

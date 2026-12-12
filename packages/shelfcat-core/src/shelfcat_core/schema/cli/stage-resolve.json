@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shelfcat.invalid/schema/cli/stage-resolve.json",
+  "title": "stage resolve / stage reject --json output",
+  "type": "object",
+  "required": ["ok", "item"],
+  "properties": {"ok": {"const": true}, "item": {"$ref": "_item.json"}}
+}

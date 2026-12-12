@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shelfcat.invalid/schema/llm/parse_correction.json",
+  "title": "parse_correction output",
+  "description": "A plain-language reply mapped to operations on numbered report items. Item numbers come from the report the person answered. Anything unclear goes in 'questions'.",
+  "type": "object",
+  "required": ["operations"],
+  "additionalProperties": false,
+  "properties": {
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["number", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "number": {"type": "integer", "minimum": 1},
+          "action": {"enum": ["pick", "reject", "confirm_duplicate", "set_isbn", "set_location", "manual", "set_fields"]},
+          "pick": {"type": "integer", "minimum": 1},
+          "isbn": {"type": "string"},
+          "location": {"type": "string"},
+          "fields": {"type": "object", "additionalProperties": {"type": "string"}}
+        }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["number", "question"],
+        "properties": {"number": {"type": "integer"}, "question": {"type": "string"}}
+      }
+    }
+  }
+}

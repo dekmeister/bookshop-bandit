@@ -7,7 +7,7 @@ from typing import List, Optional
 import typer
 
 from shelfcat_core import catalogue as cat
-from shelfcat_core.errors import UsageError
+from shelfcat_core.errors import EXIT_STAGED, UsageError
 
 from ..output import emit, fmt_work, get_app
 
@@ -52,6 +52,13 @@ def _entity_group(app: typer.Typer, entity: str, plural: str) -> None:
             emit(res, f"merged {drop} into {keep}")
 
 
+def _added_text(r: dict) -> str:
+    title = r["candidates"][0]["title"] if r["candidates"] else r["input"].get("isbn13")
+    if r["status"] == "accepted":
+        return f"added {title} at {r['location'] or 'no location'}"
+    return f"staged {title}: {', '.join(r['flags'])} (stage resolve {r['id']})"
+
+
 def register(app: typer.Typer) -> None:
     @app.command("add")
     def add(
@@ -62,10 +69,28 @@ def register(app: typer.Typer) -> None:
             False, "--allow-duplicate", help="Confirm a further copy of a book already held."
         ),
     ) -> None:
-        """Add a book by ISBN."""
-        res = cat.add_isbn(get_app(), isbn, location, allow_duplicate=allow_duplicate, notes=notes)
+        """Add a book by ISBN. Accepted when the auto-accept rule holds, otherwise staged (exit 3)."""
+        from shelfcat_core import locations, staging
+        from shelfcat_core.isbn import normalise_isbn
+
+        a = get_app()
+        if not normalise_isbn(isbn):
+            raise UsageError(f"'{isbn}' is not a valid ISBN")
+        loc_id = locations.resolve(a, location) if location else None
+        res = staging.ingest(
+            a,
+            staging.IngestInput(
+                source="cli",
+                isbn=isbn,
+                location=loc_id,
+                notes=notes,
+                confirm_duplicate=allow_duplicate,
+            ),
+        )
         emit(
-            res, lambda d: f"added {d['title']} ({d['isbn13']}) at {d['location'] or 'no location'}"
+            {"item": res},
+            lambda d: _added_text(res),
+            code=EXIT_STAGED if res["status"] == "staged" else 0,
         )
 
     @app.command("search")

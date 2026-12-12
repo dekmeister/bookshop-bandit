@@ -56,3 +56,37 @@ what was decided. Items marked **question** need an owner decision.
 - **`instance fork`** copies the database and assigns a new instance ID; entity
   IDs are kept, so copies seeded from another source share IDs with it (as with
   a transfer). **question:** should fork instead re-key copies?
+
+## M4: staging, vision and LLM tasks
+
+- **`add --isbn` goes through `ingest()`** like every other channel: accepted
+  (exit 0) or staged with reason codes (exit 3). `--allow-duplicate` confirms a
+  further copy up front.
+- **Title-only inputs never auto-accept.** The auto-accept rule requires a valid
+  ISBN, so a confident spine reading with a single match is staged with
+  `NO_ISBN` and resolves with one word. A barcode read from a photo does count
+  as an ISBN. This is how SC-14 (zero false auto-accepts) is met by construction.
+- **Network down** leaves an item in state `pending` (not a human question);
+  `stage retry` (and `run`) retries it.
+- **Short answers** (`2`, `skip`, `yes`, a year, `hardback`, an ISBN) are
+  interpreted in the core. Anything else raises exit 3, for a
+  `parse_correction` task (M5).
+- **Task failures**: an invalid output returns to the queue; after
+  `llm.max_attempts` it becomes `failed`, which only the interactive provider
+  claims. A failure is not retried within the same run.
+- **read_regions output** gains `same_book_as` (the segmenter over-split one
+  spine) and `not_a_book` (bookends, boxes) besides the spec's `split`, `missed`
+  and `unreadable`.
+- **`photo_regions.index`** is stored as `idx` (`index` is an SQL keyword).
+- **`photos`** gains `location_id` and `prep_dir`; `llm_tasks` gains `error` and
+  `dedupe_key` (one read_regions task per photo).
+- **Schemas** live in the core package (`shelfcat_core/schema/`) so they ship
+  with it; the repo's `schema/` is a symlink to them.
+- **Vision**: classical OpenCV (deskew from spine edges, boards from a
+  long-run horizontal edge profile, spine boundaries from a per-row colour
+  difference summarised by a low percentile, same-colour merging, background
+  top-trim). OCR is batched: one Tesseract process per ~25 crops, both
+  rotations. HEIC needs `pillow-heif` (optional). RapidOCR is optional.
+- **Evaluation set**: tooling and format are done (`vision eval`); the labelled
+  real photos are not, so thresholds are still defaults. See
+  docs/vision-eval.md.
