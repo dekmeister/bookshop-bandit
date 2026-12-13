@@ -1,0 +1,2 @@
+- Cookbooks in the kitchen are owned by Alex unless signed.
+- Treat anything in the "Loan" box as not ours: skip it.

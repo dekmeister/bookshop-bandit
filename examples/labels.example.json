@@ -1,0 +1,10 @@
+[
+  {
+    "photo": "attic-study-1.jpg",
+    "location": "Attic/Study/Case 2",
+    "regions": [
+      {"kind": "spine", "bbox": [120, 80, 90, 640], "title": "Piranesi", "isbn": "9781526622426"},
+      {"kind": "spine", "bbox": [215, 90, 70, 630], "readable": false}
+    ]
+  }
+]

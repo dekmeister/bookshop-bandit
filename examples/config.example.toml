@@ -1,0 +1,36 @@
+# Every section is optional. Defaults are in bookshop_bandit_core/config.py.
+
+[providers]
+contact = "you@example.com"   # sent to Open Library in the User-Agent
+
+[feeds.mail]
+plugin = "jmap"
+mailbox = "Books"
+senders = ["alex@example.com"]
+default_location = "Attic/Study"
+# require_route = true                        # only accept books+<instance>@...
+# processed_mailbox = "Books/processed"       # needs a token with write access
+# quarantine_mailbox = "Books/quarantine"
+
+[notifiers.gui]
+plugin = "gui"
+
+# [notifiers.mail]
+# plugin = "jmap"
+# from = "books@example.com"
+# to = ["alex@example.com"]
+
+[run]
+notify = ["gui"]
+
+# [publish]
+# auto = false
+#
+# [[publish.outputs]]
+# name = "nfs"
+# format = "json"
+# target = "rsync:host:/srv/www/instances/attic/"
+# ssh_key = "~/.ssh/bookshop_bandit_publish"
+
+# [backup]
+# export_path = "backup/catalogue.json"

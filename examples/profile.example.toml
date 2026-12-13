@@ -1,0 +1,14 @@
+# Location used when a session, message or route gives none
+default_location = "Attic/Study/Case 2"
+
+questions = "batch"                 # or "inline"
+skip_categories = ["magazines", "manuals"]
+languages = ["eng"]
+
+# Plain words people use for locations
+[aliases]
+lounge = "Attic/Lounge"
+
+# Tags applied to copies added under a location (groups must exist)
+[location_tags]
+"Attic/Kids Room" = ["owner:sam"]

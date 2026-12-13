@@ -1,0 +1,16 @@
+[tables]            # table defaults; `bookshop-bandit set-visibility` overrides a row
+works = "public"
+editions = "public"
+authors = "public"
+publishers = "public"
+series = "public"
+copies = "private"
+locations = "private"
+
+[tag_groups]
+allow = []          # e.g. ["genre"]; the group must also be public
+
+[public]
+copy_count = true
+formats = true
+show_site = false   # true publishes the top-level location name

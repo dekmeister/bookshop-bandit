@@ -1,13 +1,41 @@
+# Python and tooling
 __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
+.ruff_cache/
 *.egg-info/
 dist/
 build/
-# local instances and secrets
+
+# Secrets. Samples are in examples/*.example.*
+secrets.toml
+.env
+.env.*
+*.pem
+*.key
+
+# A catalogue instance: database, lock and stored photos
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
-shelfcat.lock
-secrets.toml
+bookshop-bandit.lock
+/data/
+/backup/
+
+# Household settings (anchored, so docs/profile.md stays tracked)
+/config.toml
+/policy.toml
+/profile.toml
+/profile.md
+
+# Real photos and labels show people's homes (docs/vision-eval.md)
+/eval/
+/*.jpg
+/*.jpeg
+/*.png
+/*.heic
+
+# Local agent settings and working notes
+.claude/settings.local.json
+/ISSUES_*.md

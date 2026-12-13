@@ -50,6 +50,7 @@ Every command accepts `--json` (machine output on stdout, logs on stderr) and
 
 Config files are looked up in the instance directory first, then in
 `$BOOKSHOP_BANDIT_CONFIG_DIR` (default `~/.config/bookshop-bandit`).
+Sample files are in [`examples/`](examples/).
 
 ## Status
 
