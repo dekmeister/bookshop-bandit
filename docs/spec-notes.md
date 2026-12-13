@@ -1,8 +1,9 @@
 # Spec review notes and implementation decisions
 
-Notes from reviewing SPEC.md (Dec 12, 2026) while building the MVP
+Notes from reviewing the original spec (Dec 12, 2026) while building the MVP
 (M1, M4, M3, M5) and M6. Each item says what the spec left open or inconsistent and
-what was decided. Items marked **question** need an owner decision.
+what was decided. Settled decisions are folded into [spec.md](spec.md); this file
+keeps the reasoning. Items marked **question** need an owner decision.
 
 ## Inconsistencies found in the spec
 
