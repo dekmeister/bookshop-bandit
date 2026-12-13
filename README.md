@@ -60,7 +60,7 @@ LLM providers), M7 audit, M2 barcode scanner sessions. The vision thresholds sti
 labelled evaluation set (docs/vision-eval.md).
 
 Further docs: [desktop editor](docs/gui.md), [operations](docs/operations.md), [publishing](docs/publishing.md),
-[profile](docs/profile.md), [agent security](docs/agent-security.md),
+[profile](docs/profile.md), [book provider plugins](docs/providers.md), [agent security](docs/agent-security.md),
 [vision evaluation](docs/vision-eval.md), skill: [shelf-photo](skills/shelf-photo/SKILL.md).
 
 ## Development

@@ -304,7 +304,7 @@ It works like a shop stocktake, ideally as a cycle count: audit one case or room
 
 ## Book data providers and matching
 
-Providers sit behind one interface: `lookup_isbn(isbn)` and `search(title, author) -> [Candidate]`. They are tried in priority order, and the results are merged field by field with provenance recorded.
+Providers sit behind one interface: `lookup_isbn(isbn)` and `search(title, author) -> [Candidate]`. They are tried in priority order, and the results are merged field by field with provenance recorded. Each is a plugin (entry-point group `shelfcat.providers`) built from its own `[providers.<name>]` config table; a provider that can answer many title searches in one request also offers `search_batch`. The plugin guide is docs/providers.md.
 
 | Priority | Provider | Use | Auth |
 | --- | --- | --- | --- |

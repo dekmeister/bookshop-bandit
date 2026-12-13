@@ -69,6 +69,13 @@ what was decided. Items marked **question** need an owner decision.
   provider's first failure is logged to stderr.
 - **API keys are optional.** Only Google Books takes one. Without it, lookups
   still run anonymously and a warning on stderr says so.
+- **Book providers are plugins like feeds.** The core builds each name in
+  `providers.order` as `plugin(app, name, cfg)` from its own `[providers.<name>]`
+  table (`plugin` defaults to the name), and refuses at load one that is not a
+  `BookProvider`. Batch search is the optional `BatchSearch` port. Secrets go
+  under `[<name>]` in secrets.toml. `providers.contact` stays shared, and
+  `providers.fixture_path` still works beside `[providers.fixture] path`. Guide:
+  docs/providers.md.
 - **A `fixture` provider** answers from a JSON file. It powers the offline test
   suite and evaluation runs, and is handy for demos.
 - **`instance fork`** copies the database and assigns a new instance ID; entity

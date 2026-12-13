@@ -16,15 +16,16 @@ log = logging.getLogger(__name__)
 
 
 class GoogleBooks:
-    name = "googlebooks"
+    """BookProvider. Secret: ``[<name>] api_key`` in secrets.toml (optional)."""
 
-    def __init__(self, app, transport=None):
+    def __init__(self, app, name: str = "googlebooks", cfg: dict[str, Any] | None = None):
+        self.name = name
         # Google only compresses responses for a User-Agent that mentions gzip
-        self.http = CachedHttp(app, self.name, agent=user_agent("gzip"), transport=transport)
-        self.key = app.config.secret("googlebooks.api_key")
+        self.http = CachedHttp(app, name, agent=user_agent("gzip"))
+        self.key = app.config.secret(f"{name}.api_key")
         if not self.key:
             log.warning(
-                "no Google Books API key (googlebooks.api_key in secrets.toml); "
+                f"no Google Books API key ({name}.api_key in secrets.toml); "
                 "anonymous requests are usually rate limited"
             )
 
