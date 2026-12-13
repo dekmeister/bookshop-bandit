@@ -15,6 +15,7 @@ __all__ = [
     "build_providers",
     "lookup_isbn",
     "search",
+    "search_batch",
     "merge_candidates",
 ]
 
@@ -103,4 +104,23 @@ def search(
             break
     if errors and len(errors) == len(app.providers):
         raise ProviderError("; ".join(errors))
+    return out
+
+
+def search_batch(app, queries: list[tuple[str, str]]) -> list[Candidate]:
+    """Pooled results for many title searches, from the first provider if it can batch.
+
+    This is only a shortcut: a failed batch is dropped, and its reads are searched
+    one by one like any other that the pool does not answer.
+    """
+    size = int(app.config.get("providers.batch_size", 20))
+    first = app.providers[0] if app.providers else None
+    if size < 2 or len(queries) < 2 or not hasattr(first, "search_batch"):
+        return []
+    out = []
+    for start in range(0, len(queries), size):
+        try:
+            out.extend(first.search_batch(queries[start : start + size]))
+        except ProviderError:
+            continue
     return out

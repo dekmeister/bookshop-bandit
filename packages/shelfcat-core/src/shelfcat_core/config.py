@@ -13,7 +13,13 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "match": {"auto_threshold": 0.85, "margin": 0.10, "top_n": 5, "read_confidence": 0.6},
+    "match": {
+        "auto_threshold": 0.85,
+        "margin": 0.10,
+        "top_n": 5,
+        "read_confidence": 0.6,
+        "plausible_threshold": 0.7,
+    },
     "ingest": {"auto_accept": True, "default_location": None},
     "providers": {
         "order": ["openlibrary", "googlebooks"],
@@ -22,6 +28,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "min_interval": None,  # seconds; None uses each source's own pace
         "rate_limit_cooldown": 900,
         "contact": None,
+        "batch_size": 20,  # title reads per combined search; below 2 turns it off
     },
     "llm": {
         "provider": "interactive",

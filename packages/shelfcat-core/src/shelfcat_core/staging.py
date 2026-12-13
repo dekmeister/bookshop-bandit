@@ -19,7 +19,8 @@ from .app import App
 from .errors import NotFound, ProviderError, UsageError
 from .ids import uuid7
 from .isbn import clean_code, looks_like_isbn, normalise_isbn
-from .matching import candidate_summary, is_single_match, rank
+from .matching import candidate_summary, is_single_match, rank, score
+from .normalise import normalise_title, surname
 from .providers.base import AuthorRef, Candidate
 
 REASON_CODES = (
@@ -107,8 +108,17 @@ def _staged_same_isbn(app: App, isbn13: str, exclude: str | None) -> bool:
     return False
 
 
-def assess(app: App, item: IngestInput, *, item_id: str | None = None) -> Assessment:
-    """Decide what an input is without writing anything."""
+def assess(
+    app: App,
+    item: IngestInput,
+    *,
+    item_id: str | None = None,
+    found: list[Candidate] | None = None,
+) -> Assessment:
+    """Decide what an input is without writing anything.
+
+    ``found`` holds title search results already fetched in a batch.
+    """
     cfg = app.config
     a = Assessment()
     a.location_id = _location(app, item)
@@ -142,28 +152,26 @@ def assess(app: App, item: IngestInput, *, item_id: str | None = None) -> Assess
                 a.flags.append("NO_MATCH")
         if not a.chosen and item.title and not item.unreadable:
 
-            def ranking(found: list[Candidate]) -> list[Candidate]:
+            def ranking(results: list[Candidate]) -> list[Candidate]:
                 top_n = cfg.get("match.top_n", 5)
-                return rank(found, item.title, item.authors, item.series, top_n)
+                return rank(results, item.title, item.authors, item.series, top_n)
 
-            def single(ranked: list[Candidate]) -> bool:
-                return is_single_match(
-                    ranked, cfg.threshold("match.auto_threshold"), cfg.threshold("match.margin")
-                )
+            def plausible(results: list[Candidate]) -> bool:
+                ranked = ranking(results)
+                return bool(ranked) and ranked[0].score >= _plausible_score(app)
 
-            found = providers.search(
-                app,
-                item.title,
-                item.authors[0] if item.authors else None,
-                enough=lambda so_far: single(ranking(so_far)),
-            )
+            if found is None:
+                author = item.authors[0] if item.authors else None
+                found = providers.search(app, item.title, author, enough=plausible)
             ranked = ranking(found)
             a.candidates = ranked
             a.confidence = ranked[0].score if ranked else 0.0
             if not ranked:
                 if "NO_MATCH" not in a.flags:
                     a.flags.append("NO_MATCH")
-            elif single(ranked):
+            elif is_single_match(
+                ranked, cfg.threshold("match.auto_threshold"), cfg.threshold("match.margin")
+            ):
                 a.chosen = ranked[0]
             else:
                 a.flags.append("MULTIPLE_CANDIDATES" if len(ranked) > 1 else "LOW_CONFIDENCE")
@@ -185,6 +193,43 @@ def assess(app: App, item: IngestInput, *, item_id: str | None = None) -> Assess
         a.near_authors = near
     a.flags = [f for f in REASON_CODES if f in set(a.flags)]
     return a
+
+
+def _plausible_score(app: App) -> float:
+    return app.config.threshold("match.plausible_threshold", 0.7)
+
+
+def _prefetch(app: App, inputs: list[IngestInput]) -> dict[int, list[Candidate]]:
+    """Search for a batch's title reads together, to spare the provider one request each.
+
+    Returns results by input position, only for reads the pool clearly answers:
+    the same title and the author's surname. The rest are searched on their own.
+    """
+    wanted = {
+        n: item
+        for n, item in enumerate(inputs)
+        if item.title
+        and item.authors
+        and not item.unreadable
+        and not normalise_isbn(item.isbn or item.barcode or "")
+    }
+    pool = providers.search_batch(app, [(i.title, i.authors[0]) for i in wanted.values()])
+    out = {}
+    for n, item in wanted.items():
+        title = normalise_title(item.title)
+        names = {surname(a) for a in item.authors}
+        hits = [
+            c
+            for c in pool
+            if score(c, item.title, item.authors, item.series) >= _plausible_score(app)
+        ]
+        if any(
+            title in (normalise_title(c.title), normalise_title(f"{c.title} {c.subtitle or ''}"))
+            and names & {surname(a.name) for a in c.authors}
+            for c in hits
+        ):
+            out[n] = hits
+    return out
 
 
 def _auto_accept_allowed(app: App, item: IngestInput, a: Assessment) -> bool:
@@ -231,10 +276,10 @@ def _accept(
     return cid
 
 
-def ingest(app: App, item: IngestInput) -> dict[str, Any]:
+def ingest(app: App, item: IngestInput, *, found: list[Candidate] | None = None) -> dict[str, Any]:
     """Assess, then accept or stage. Returns the item's public view."""
     item_id = uuid7()
-    a = assess(app, item)
+    a = assess(app, item, found=found)
     raw = item.model_dump(exclude_defaults=True)
     raw["source"] = item.source
     if a.isbn13:
@@ -646,7 +691,8 @@ def add_batch(
         )
     for entry in batch.get("items", []):
         inputs.append(_to_input({**shared, **entry}))
-    results = [ingest(app, i) for i in inputs]
+    found = _prefetch(app, inputs)
+    results = [ingest(app, item, found=found.get(n)) for n, item in enumerate(inputs)]
     for n, r in enumerate(results, 1):
         r["number"] = n
     return summarise(results)

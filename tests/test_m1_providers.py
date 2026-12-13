@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from shelfcat_core import providers
+from shelfcat_core import providers, staging
 from shelfcat_core.app import App
 from shelfcat_core.errors import ProviderError
 from shelfcat_core.providers.googlebooks import GoogleBooks
@@ -242,3 +242,80 @@ def test_network_failure_raises_provider_error(root, monkeypatch):
     with pytest.raises(ProviderError):
         providers.lookup_isbn(a, "9781526622426")
     a.close()
+
+
+def shelf(app, *docs, fail_batch=False):
+    """Open Library holding ``docs``; a combined query returns all of them at once."""
+
+    def answer(request):
+        app.calls.append(str(request.url))
+        if "googleapis" in request.url.host:
+            return httpx.Response(200, json={"totalItems": 0})
+        params = request.url.params
+        if "q" in params:
+            found = [] if fail_batch else list(docs)
+            return httpx.Response(400 if fail_batch else 200, json={"docs": found})
+        return httpx.Response(
+            200, json={"docs": [d for d in docs if d["title"] == params["title"]]}
+        )
+
+    app.override("http", httpx.MockTransport(answer))
+
+
+def doc(n, title, author):
+    return {"key": f"/works/OL{n}W", "title": title, "author_name": [author]}
+
+
+def add(app, *books):
+    items = [{"title": t, "authors": [a] if a else []} for t, a in books]
+    return staging.add_batch(app, {"items": items})["items"]
+
+
+PIRANESI = doc(1, "Piranesi", "Susanna Clarke")
+DUNE = doc(2, "Dune", "Frank Herbert")
+
+
+def test_title_reads_are_searched_in_one_request(netapp):
+    shelf(netapp, PIRANESI, DUNE)
+    res = add(netapp, ("Piranesi", "Clarke"), ("Dune", "Frank Herbert"))
+    assert len(netapp.calls) == 1
+    q = httpx.URL(netapp.calls[0]).params["q"]
+    assert q == "(title:(piranesi) AND author:(clarke)) OR (title:(dune) AND author:(herbert))"
+    assert [[c["title"] for c in r["candidates"]] for r in res] == [["Piranesi"], ["Dune"]]
+
+
+def test_batches_are_split_by_size(netapp):
+    netapp.config.data["providers"]["batch_size"] = 2
+    shelf(netapp, PIRANESI, DUNE)
+    add(netapp, ("Piranesi", "Clarke"), ("Dune", "Herbert"), ("Piranesi", "S. Clarke"))
+    assert [("q" in httpx.URL(u).params) for u in netapp.calls] == [True, True]
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        ("Dune", "Herbert"),  # only a longer title in the pool
+        ("Piranesi", "Someone Else"),  # same title, another author
+        ("Piranesi", None),  # no author to check
+    ],
+)
+def test_read_the_batch_does_not_answer_is_searched_alone(netapp, read):
+    shelf(netapp, PIRANESI, doc(3, "Dune Messiah", "Frank Herbert"), DUNE | {"title": "x"})
+    add(netapp, ("Dune Messiah", "Herbert"), read)
+    alone = [httpx.URL(u).params.get("title") for u in netapp.calls if "openlibrary" in u]
+    assert read[0] in alone
+
+
+def test_failed_batch_falls_back_to_single_searches(netapp):
+    shelf(netapp, PIRANESI, DUNE, fail_batch=True)
+    res = add(netapp, ("Piranesi", "Clarke"), ("Dune", "Herbert"))
+    assert [len(r["candidates"]) for r in res] == [1, 1]
+    assert len(netapp.calls) == 3
+
+
+def test_google_only_asked_when_nothing_is_plausible(netapp):
+    shelf(netapp, PIRANESI)
+    add(netapp, ("Piranesi", "Someone Else"))  # plausible, not confident
+    assert not google_calls(netapp)
+    add(netapp, ("Emma", "Austen"))
+    assert len(google_calls(netapp)) == 1

@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from ..isbn import isbn13_to_10, normalise_isbn
+from ..normalise import surname
 from .base import AuthorRef, Candidate
 from .http import CachedHttp, user_agent
 
@@ -76,6 +77,22 @@ class OpenLibrary:
         found = self.http.get_json(
             f"{BASE}/search.json",
             {"title": title, "author": author, "fields": SEARCH_FIELDS, "limit": 10},
+        )
+        return [self._from_doc(d) for d in (found or {}).get("docs", []) if d.get("title")]
+
+    def search_batch(self, queries: list[tuple[str, str]]) -> list[Candidate]:
+        """One request for many (title, author) pairs. The results come back pooled."""
+        clauses = []
+        for title, author in queries:
+            # Bare lower-case words, so nothing in a spine read acts as query syntax
+            words, names = (re.findall(r"\w+", x.lower()) for x in (title, surname(author)))
+            if words and names:
+                clauses.append(f"(title:({' '.join(words)}) AND author:({' '.join(names)}))")
+        if not clauses:
+            return []
+        found = self.http.get_json(
+            f"{BASE}/search.json",
+            {"q": " OR ".join(clauses), "fields": SEARCH_FIELDS, "limit": 10 * len(clauses)},
         )
         return [self._from_doc(d) for d in (found or {}).get("docs", []) if d.get("title")]
 

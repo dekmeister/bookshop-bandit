@@ -55,10 +55,15 @@ what was decided. Items marked **question** need an owner decision.
   and a missing contact is flagged on stderr. `providers.min_interval` overrides
   both paces.
 - **Later providers are fallbacks.** An ISBN lookup stops at the first provider
-  that knows the book; a title search stops once the results give a single
-  confident match. So gaps in the first answer (page count, say) are no longer
+  that knows the book; a title search stops once a result scores at least
+  `match.plausible_threshold` (0.7). So gaps in the first answer (page count, say) are no longer
   filled from the next provider. Open Library stays first: it has no daily quota
   and supplies work keys.
+- **Title reads are searched together.** A batch (one photo's reads) is sent to
+  Open Library's `search.json` as combined queries of `providers.batch_size` (20)
+  reads. A read takes its candidates from the pooled results only if they include
+  its exact title by that author; otherwise, or with no author read, it is
+  searched on its own.
 - **HTTP 429** is not retried. The provider is skipped for
   `providers.rate_limit_cooldown` seconds (default 900) in that process, and each
   provider's first failure is logged to stderr.
