@@ -1,8 +1,9 @@
-"""Shared HTTP plumbing for providers: api_cache, rate limiting, retry with backoff."""
+"""Shared HTTP plumbing for providers: api_cache, pacing, retry and rate-limit cooldown."""
 
 from __future__ import annotations
 
 import json
+import logging
 import time
 from datetime import timedelta
 from typing import Any
@@ -12,26 +13,43 @@ import httpx
 from .. import __version__, timeutil
 from ..errors import ProviderError
 
+log = logging.getLogger(__name__)
+
 _last_call: dict[str, float] = {}
 
 
-def user_agent(contact: str | None) -> str:
-    ua = f"shelfcat/{__version__} (personal book catalogue; +https://example.invalid/shelfcat)"
-    if contact:
-        ua += f" contact: {contact}"
-    return ua
+def user_agent(*comments: str | None) -> str:
+    """'shelfcat/0.1.0', followed by any comments in brackets."""
+    ua = f"shelfcat/{__version__}"
+    extra = "; ".join(c for c in comments if c)
+    return f"{ua} ({extra})" if extra else ua
 
 
 class CachedHttp:
-    def __init__(self, app, provider: str, *, transport: httpx.BaseTransport | None = None):
+    def __init__(
+        self,
+        app,
+        provider: str,
+        *,
+        agent: str | None = None,
+        min_interval: float = 1.0,
+        transport: httpx.BaseTransport | None = None,
+    ):
+        """``min_interval`` is the source's own pace; ``providers.min_interval`` overrides it."""
         self.app = app
         self.provider = provider
         cfg = app.config
         self.ttl = timedelta(days=cfg.get("providers.cache_ttl_days", 90))
-        self.min_interval = float(cfg.get("providers.min_interval", 1.0))
+        configured = cfg.get("providers.min_interval")
+        self.min_interval = float(min_interval if configured is None else configured)
+        self.cooldown = float(cfg.get("providers.rate_limit_cooldown", 900))
+        self.blocked_until = 0.0
+        self.warned = False
         self.client = httpx.Client(
             timeout=float(cfg.get("providers.timeout", 15.0)),
-            headers={"User-Agent": user_agent(cfg.get("providers.contact"))},
+            headers={"User-Agent": agent or user_agent()},
+            # A request hook also runs for each redirect, so every request is paced
+            event_hooks={"request": [self._pace]},
             transport=transport or app.overridden(f"http.{provider}") or app.overridden("http"),
             follow_redirects=True,
         )
@@ -57,7 +75,14 @@ class CachedHttp:
         if row and timeutil.parse(row["fetched"]) + self.ttl > timeutil.utcnow():
             return json.loads(row["response"]) if row["status"] == 200 else None
 
-        status, body = self._fetch(url, params)
+        try:
+            status, body = self._fetch(url, params)
+        except ProviderError as e:
+            # A fallback can hide the failure from the caller, so report the first one here
+            if not self.warned:
+                self.warned = True
+                log.warning("book lookup failed: %s", e)
+            raise
         with self.app.write() as w:
             w.conn.execute(
                 "INSERT OR REPLACE INTO api_cache (provider, key, status, response, fetched)"
@@ -72,14 +97,18 @@ class CachedHttp:
             )
         return body if status == 200 else None
 
+    def _pace(self, request: httpx.Request | None = None) -> None:
+        wait = _last_call.get(self.provider, 0) + self.min_interval - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[self.provider] = time.monotonic()
+
     def _fetch(self, url: str, params: dict[str, Any]) -> tuple[int, Any]:
+        if time.monotonic() < self.blocked_until:
+            raise ProviderError(f"{self.provider}: skipped after HTTP 429")
         delay = 1.0
         last_err: Exception | None = None
         for attempt in range(3):
-            wait = _last_call.get(self.provider, 0) + self.min_interval - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            _last_call[self.provider] = time.monotonic()
             try:
                 r = self.client.get(url, params=params)
             except httpx.HTTPError as e:
@@ -92,7 +121,13 @@ class CachedHttp:
                         return 200, r.json()
                     except ValueError as e:
                         raise ProviderError(f"{self.provider}: invalid JSON from {url}") from e
-                if r.status_code in (429, 500, 502, 503, 504):
+                if r.status_code == 429:
+                    # Retrying only spends more quota, so leave this provider alone for a while
+                    asked = r.headers.get("retry-after", "")
+                    wait = max(self.cooldown, int(asked) if asked.isdigit() else 0)
+                    self.blocked_until = time.monotonic() + wait
+                    raise ProviderError(f"{self.provider}: HTTP 429 (rate limited)")
+                if r.status_code in (500, 502, 503, 504):
                     last_err = ProviderError(f"{self.provider}: HTTP {r.status_code}")
                 else:
                     raise ProviderError(f"{self.provider}: HTTP {r.status_code} for {url}")

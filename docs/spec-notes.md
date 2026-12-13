@@ -48,9 +48,22 @@ what was decided. Items marked **question** need an owner decision.
 - **Default tags** from the profile: `[location_tags] "Attic/Study" =
   ["owner:alex"]` applies to copies created anywhere under that path; groups
   that don't exist are skipped.
-- **User-Agent** for Open Library is `shelfcat/<version> (personal book
-  catalogue)`; a contact can be added with `providers.contact`. No personal
-  details are sent by default.
+- **User-Agent** is `shelfcat/<version>`. Open Library also gets
+  `providers.contact`, as its API guidance asks, which raises our pace there from
+  1 request a second to about 3. Google Books gets `(gzip)`, which it needs to
+  compress responses, and no contact. No personal details are sent by default,
+  and a missing contact is flagged on stderr. `providers.min_interval` overrides
+  both paces.
+- **Later providers are fallbacks.** An ISBN lookup stops at the first provider
+  that knows the book; a title search stops once the results give a single
+  confident match. So gaps in the first answer (page count, say) are no longer
+  filled from the next provider. Open Library stays first: it has no daily quota
+  and supplies work keys.
+- **HTTP 429** is not retried. The provider is skipped for
+  `providers.rate_limit_cooldown` seconds (default 900) in that process, and each
+  provider's first failure is logged to stderr.
+- **API keys are optional.** Only Google Books takes one. Without it, lookups
+  still run anonymously and a warning on stderr says so.
 - **A `fixture` provider** answers from a JSON file. It powers the offline test
   suite and evaluation runs, and is handy for demos.
 - **`instance fork`** copies the database and assigns a new instance ID; entity

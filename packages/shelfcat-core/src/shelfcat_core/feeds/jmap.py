@@ -39,6 +39,7 @@ from typing import Any, Iterable
 import httpx
 
 from ..errors import ProviderError, UsageError
+from ..providers.http import user_agent
 from .base import Attachment, Envelope, Report
 
 SESSION_URL = "https://api.fastmail.com/jmap/session"
@@ -72,7 +73,7 @@ class JmapClient:
         self.http = httpx.Client(
             timeout=60,
             transport=app.overridden("http.jmap"),
-            headers={"Authorization": f"Bearer {token}"},
+            headers={"Authorization": f"Bearer {token}", "User-Agent": user_agent()},
         )
         self.session_url = cfg.get("session_url", SESSION_URL)
         self._session: dict[str, Any] | None = None

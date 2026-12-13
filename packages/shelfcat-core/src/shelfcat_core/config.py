@@ -19,7 +19,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "order": ["openlibrary", "googlebooks"],
         "timeout": 15.0,
         "cache_ttl_days": 90,
-        "min_interval": 1.0,
+        "min_interval": None,  # seconds; None uses each source's own pace
+        "rate_limit_cooldown": 900,
         "contact": None,
     },
     "llm": {

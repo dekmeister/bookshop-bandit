@@ -1,15 +1,22 @@
-"""Open Library provider (no auth; descriptive User-Agent)."""
+"""Open Library provider. No API key; clients identify themselves in the User-Agent.
+
+https://openlibrary.org/developers/api allows 1 request a second, or 3 for clients
+that send an application name and a contact address.
+"""
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
 from ..isbn import isbn13_to_10, normalise_isbn
 from .base import AuthorRef, Candidate
-from .http import CachedHttp
+from .http import CachedHttp, user_agent
 
 BASE = "https://openlibrary.org"
+
+log = logging.getLogger(__name__)
 SEARCH_FIELDS = (
     "key,title,subtitle,author_name,author_key,first_publish_year,"
     "publisher,isbn,language,cover_i,series_name,series_key"
@@ -32,7 +39,19 @@ class OpenLibrary:
     name = "openlibrary"
 
     def __init__(self, app, transport=None):
-        self.http = CachedHttp(app, self.name, transport=transport)
+        contact = app.config.get("providers.contact")
+        if not contact:
+            log.warning(
+                "no contact address (providers.contact in config.toml); "
+                "Open Library limits anonymous clients to 1 request a second"
+            )
+        self.http = CachedHttp(
+            app,
+            self.name,
+            agent=user_agent(contact),
+            min_interval=0.35 if contact else 1.0,
+            transport=transport,
+        )
 
     def lookup_isbn(self, isbn13: str) -> Candidate | None:
         edition = self.http.get_json(f"{BASE}/isbn/{isbn13}.json")

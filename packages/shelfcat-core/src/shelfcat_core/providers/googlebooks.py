@@ -1,23 +1,32 @@
-"""Google Books provider (API key optional, raises quota)."""
+"""Google Books provider. Works without an API key, but the anonymous quota is very low."""
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
 from ..isbn import normalise_isbn
 from .base import AuthorRef, Candidate
-from .http import CachedHttp
+from .http import CachedHttp, user_agent
 
 BASE = "https://www.googleapis.com/books/v1/volumes"
+
+log = logging.getLogger(__name__)
 
 
 class GoogleBooks:
     name = "googlebooks"
 
     def __init__(self, app, transport=None):
-        self.http = CachedHttp(app, self.name, transport=transport)
+        # Google only compresses responses for a User-Agent that mentions gzip
+        self.http = CachedHttp(app, self.name, agent=user_agent("gzip"), transport=transport)
         self.key = app.config.secret("googlebooks.api_key")
+        if not self.key:
+            log.warning(
+                "no Google Books API key (googlebooks.api_key in secrets.toml); "
+                "anonymous requests are usually rate limited"
+            )
 
     def _query(self, q: str, limit: int) -> list[dict[str, Any]]:
         data = self.http.get_json(

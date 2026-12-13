@@ -141,16 +141,29 @@ def assess(app: App, item: IngestInput, *, item_id: str | None = None) -> Assess
             else:
                 a.flags.append("NO_MATCH")
         if not a.chosen and item.title and not item.unreadable:
-            found = providers.search(app, item.title, item.authors[0] if item.authors else None)
-            ranked = rank(found, item.title, item.authors, item.series, cfg.get("match.top_n", 5))
+
+            def ranking(found: list[Candidate]) -> list[Candidate]:
+                top_n = cfg.get("match.top_n", 5)
+                return rank(found, item.title, item.authors, item.series, top_n)
+
+            def single(ranked: list[Candidate]) -> bool:
+                return is_single_match(
+                    ranked, cfg.threshold("match.auto_threshold"), cfg.threshold("match.margin")
+                )
+
+            found = providers.search(
+                app,
+                item.title,
+                item.authors[0] if item.authors else None,
+                enough=lambda so_far: single(ranking(so_far)),
+            )
+            ranked = ranking(found)
             a.candidates = ranked
             a.confidence = ranked[0].score if ranked else 0.0
             if not ranked:
                 if "NO_MATCH" not in a.flags:
                     a.flags.append("NO_MATCH")
-            elif is_single_match(
-                ranked, cfg.threshold("match.auto_threshold"), cfg.threshold("match.margin")
-            ):
+            elif single(ranked):
                 a.chosen = ranked[0]
             else:
                 a.flags.append("MULTIPLE_CANDIDATES" if len(ranked) > 1 else "LOW_CONFIDENCE")

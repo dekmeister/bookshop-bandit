@@ -81,9 +81,11 @@ def router(calls):
 
 
 @pytest.fixture
-def netapp(root):
+def netapp(root, monkeypatch):
+    monkeypatch.setenv("SHELFCAT_GOOGLEBOOKS_API_KEY", "test-key")
     (root / "config.toml").write_text(
         '[providers]\norder = ["openlibrary", "googlebooks"]\nmin_interval = 0\n'
+        'contact = "books@example.org"\n'
     )
     a = App.open(root)
     calls: list[str] = []
@@ -108,11 +110,57 @@ def test_google_books_mapping(netapp):
     assert c.cover_url.startswith("https://")
 
 
-def test_merge_field_by_field_with_provenance(netapp):
+def google_calls(app):
+    return [u for u in app.calls if "googleapis" in u]
+
+
+def failing(app, host, status):
+    """Route ``host`` to ``status`` and everything else as usual."""
+    handle = router(app.calls)
+
+    def answer(request):
+        if request.url.host == host:
+            app.calls.append(str(request.url))
+            return httpx.Response(status)
+        return handle(request)
+
+    app.override("http", httpx.MockTransport(answer))
+
+
+def test_fallback_not_asked_when_first_provider_answers(netapp):
     c = providers.lookup_isbn(netapp, "9781526622426")
-    assert c.pages == 272 and c.provenance["pages"] == "openlibrary"
-    assert c.provider_ids["google_volume_id"] == "abc"
-    assert c.provider == "openlibrary+googlebooks"
+    assert c.provider == "openlibrary" and c.provenance["pages"] == "openlibrary"
+    assert not google_calls(netapp)
+
+
+def test_fallback_answers_when_first_provider_fails(netapp, monkeypatch):
+    monkeypatch.setattr("shelfcat_core.providers.http.time.sleep", lambda s: None)
+    failing(netapp, "openlibrary.org", 503)
+    assert providers.lookup_isbn(netapp, "9781526622426").provider == "googlebooks"
+
+
+def test_rate_limited_provider_is_not_retried_and_reported_once(netapp, caplog):
+    failing(netapp, "www.googleapis.com", 429)
+    for isbn in ("9780000000002", "9780306406157"):
+        providers.search(netapp, isbn, enough=lambda found: False)
+    assert len(google_calls(netapp)) == 1
+    assert [r.getMessage() for r in caplog.records] == [
+        "book lookup failed: googlebooks: HTTP 429 (rate limited)"
+    ]
+
+
+def test_rate_limited_provider_is_asked_again_after_cooldown(netapp, monkeypatch):
+    now = [1000.0]
+    # Real timestamps from earlier tests would make pacing sleep against the fake clock
+    monkeypatch.setattr("shelfcat_core.providers.http._last_call", {})
+    monkeypatch.setattr("shelfcat_core.providers.http.time.monotonic", lambda: now[0])
+    failing(netapp, "www.googleapis.com", 429)
+    google = GoogleBooks(netapp)
+    for title, later in (("one", 0), ("two", 899), ("three", 2)):
+        now[0] += later
+        with pytest.raises(ProviderError):
+            google.search(title)
+    assert len(google_calls(netapp)) == 2
 
 
 def test_cache_avoids_repeat_calls(netapp):
@@ -120,16 +168,66 @@ def test_cache_avoids_repeat_calls(netapp):
     n = len(netapp.calls)
     providers.lookup_isbn(netapp, "9781526622426")
     assert len(netapp.calls) == n
-    assert netapp.db.scalar("SELECT count(*) FROM api_cache") >= 3
+    assert netapp.db.scalar("SELECT count(*) FROM api_cache") >= 2
 
 
 def test_unknown_isbn_returns_none(netapp):
     assert providers.lookup_isbn(netapp, "9780000000002") is None
 
 
-def test_search(netapp):
+def test_search_stops_once_results_are_enough(netapp):
     results = providers.search(netapp, "Piranesi", "Clarke")
+    assert {c.provider for c in results} == {"openlibrary"}
+    assert not google_calls(netapp)
+
+
+def test_search_asks_fallback_when_results_are_not_enough(netapp):
+    results = providers.search(netapp, "Piranesi", "Clarke", enough=lambda found: False)
     assert {c.provider for c in results} == {"openlibrary", "googlebooks"}
+
+
+def test_missing_google_key_is_flagged_but_not_fatal(netapp, monkeypatch, caplog):
+    monkeypatch.delenv("SHELFCAT_GOOGLEBOOKS_API_KEY")
+    results = providers.search(netapp, "Piranesi", enough=lambda found: False)
+    assert {c.provider for c in results} == {"openlibrary", "googlebooks"}
+    assert "key=" not in google_calls(netapp)[0]
+    assert ["no Google Books API key" in r.getMessage() for r in caplog.records] == [True]
+
+
+def test_user_agents_and_pace_suit_each_source(netapp):
+    ol, google = OpenLibrary(netapp).http, GoogleBooks(netapp).http
+    assert ol.client.headers["user-agent"].endswith(" (books@example.org)")
+    assert google.client.headers["user-agent"].endswith(" (gzip)")
+    assert "books@example.org" not in google.client.headers["user-agent"]
+
+
+@pytest.mark.parametrize("contact, interval", [("books@example.org", 0.35), (None, 1.0)])
+def test_open_library_pace_depends_on_contact(root, contact, interval, caplog):
+    line = f'contact = "{contact}"\n' if contact else ""
+    (root / "config.toml").write_text(f"[providers]\n{line}")
+    a = App.open(root)
+    assert OpenLibrary(a).http.min_interval == interval
+    assert bool(caplog.records) is (contact is None)
+    a.close()
+
+
+def test_redirects_are_paced_too(netapp, monkeypatch):
+    paced = []
+    monkeypatch.setattr(
+        "shelfcat_core.providers.http.CachedHttp._pace", lambda self, request: paced.append(1)
+    )
+    netapp.override(
+        "http",
+        httpx.MockTransport(
+            lambda r: (
+                httpx.Response(302, headers={"location": "/b.json"})
+                if r.url.path == "/a.json"
+                else httpx.Response(200, json={})
+            )
+        ),
+    )
+    OpenLibrary(netapp).http.get_json("https://openlibrary.org/a.json")
+    assert len(paced) == 2
 
 
 def test_network_failure_raises_provider_error(root, monkeypatch):

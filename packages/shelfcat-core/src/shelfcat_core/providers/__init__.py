@@ -1,6 +1,8 @@
-"""Book data providers: tried in priority order, merged field by field with provenance."""
+"""Book data providers: tried in priority order, later ones only as fallbacks."""
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from ..errors import ProviderError
 from ..plugins import load
@@ -64,25 +66,41 @@ def merge_candidates(cands: list[Candidate]) -> Candidate | None:
 
 
 def lookup_isbn(app, isbn13: str) -> Candidate | None:
-    """Query every provider; raise ProviderError only if all failed on the network."""
-    results, errors = [], []
+    """Ask providers in priority order and take the first answer.
+
+    Later providers are fallbacks. Raises ProviderError only if all of them failed.
+    """
+    errors = []
     for p in app.providers:
         try:
-            results.append(p.lookup_isbn(isbn13))
+            found = p.lookup_isbn(isbn13)
         except ProviderError as e:
             errors.append(str(e))
+            continue
+        if found:
+            return merge_candidates([found])
     if errors and len(errors) == len(app.providers):
         raise ProviderError("; ".join(errors))
-    return merge_candidates([r for r in results if r])
+    return None
 
 
-def search(app, title: str, author: str | None = None) -> list[Candidate]:
+def search(
+    app,
+    title: str,
+    author: str | None = None,
+    *,
+    enough: Callable[[list[Candidate]], bool] = bool,
+) -> list[Candidate]:
+    """Search providers in priority order until ``enough`` accepts the results so far."""
     out, errors = [], []
     for p in app.providers:
         try:
             out.extend(p.search(title, author))
         except ProviderError as e:
             errors.append(str(e))
+            continue
+        if enough(out):
+            break
     if errors and len(errors) == len(app.providers):
         raise ProviderError("; ".join(errors))
     return out
