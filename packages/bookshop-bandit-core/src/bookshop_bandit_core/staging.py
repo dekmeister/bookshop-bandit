@@ -108,16 +108,83 @@ def _staged_same_isbn(app: App, isbn13: str, exclude: str | None) -> bool:
     return False
 
 
+class Lookup(BaseModel):
+    """What the book providers say about an input: the network part of an assessment."""
+
+    flags: list[str] = Field(default_factory=list)
+    candidates: list[Candidate] = Field(default_factory=list)
+    chosen: Candidate | None = None
+    confidence: float | None = None
+    pending_reason: str | None = None
+
+
+def _isbn13(item: IngestInput) -> str | None:
+    code = item.isbn or item.barcode
+    return normalise_isbn(code) if code else None
+
+
+def look_up(app: App, item: IngestInput, *, found: list[Candidate] | None = None) -> Lookup:
+    """Ask the providers about an input. Reads no catalogue data, so it can run before
+    the write lock is taken; the provider cache commits on its own.
+
+    ``found`` holds title search results already fetched in a batch.
+    """
+    cfg = app.config
+    out = Lookup()
+    isbn13 = _isbn13(item)
+    try:
+        if isbn13:
+            cand = providers.lookup_isbn(app, isbn13)
+            if cand:
+                cand.score = 1.0
+                out.candidates = [cand]
+                out.chosen = cand
+                out.confidence = 1.0
+            else:
+                out.flags.append("NO_MATCH")
+        if not out.chosen and item.title and not item.unreadable:
+
+            def ranking(results: list[Candidate]) -> list[Candidate]:
+                top_n = cfg.get("match.top_n", 5)
+                return rank(results, item.title, item.authors, item.series, top_n)
+
+            def plausible(results: list[Candidate]) -> bool:
+                ranked = ranking(results)
+                return bool(ranked) and ranked[0].score >= _plausible_score(app)
+
+            if found is None:
+                author = item.authors[0] if item.authors else None
+                found = providers.search(app, item.title, author, enough=plausible)
+            ranked = ranking(found)
+            out.candidates = ranked
+            out.confidence = ranked[0].score if ranked else 0.0
+            if not ranked:
+                if "NO_MATCH" not in out.flags:
+                    out.flags.append("NO_MATCH")
+            elif is_single_match(
+                ranked, cfg.threshold("match.auto_threshold"), cfg.threshold("match.margin")
+            ):
+                out.chosen = ranked[0]
+            else:
+                out.flags.append("MULTIPLE_CANDIDATES" if len(ranked) > 1 else "LOW_CONFIDENCE")
+    except ProviderError as e:
+        out.pending_reason = str(e)
+    return out
+
+
 def assess(
     app: App,
     item: IngestInput,
     *,
     item_id: str | None = None,
     found: list[Candidate] | None = None,
+    looked: Lookup | None = None,
 ) -> Assessment:
     """Decide what an input is without writing anything.
 
-    ``found`` holds title search results already fetched in a batch.
+    ``looked`` is a ``look_up`` already done (outside the write lock); without it the
+    providers are asked here. Location, duplicate and author checks always run here,
+    because they depend on the catalogue as it is now.
     """
     cfg = app.config
     a = Assessment()
@@ -132,51 +199,18 @@ def assess(
     if item.confidence is not None and item.confidence < read_conf:
         a.flags.append("LOW_CONFIDENCE")
 
-    code = item.isbn or item.barcode
-    if code:
-        a.isbn13 = normalise_isbn(code)
-        if not a.isbn13:
-            a.flags.append("NO_ISBN")  # non-ISBN barcode or bad checksum; raw code kept
-    elif not item.unreadable:
+    a.isbn13 = _isbn13(item)
+    if (item.isbn or item.barcode) and not a.isbn13:
+        a.flags.append("NO_ISBN")  # non-ISBN barcode or bad checksum; raw code kept
+    elif not a.isbn13 and not item.unreadable:
         a.flags.append("NO_ISBN")
 
-    try:
-        if a.isbn13:
-            cand = providers.lookup_isbn(app, a.isbn13)
-            if cand:
-                cand.score = 1.0
-                a.candidates = [cand]
-                a.chosen = cand
-                a.confidence = 1.0
-            else:
-                a.flags.append("NO_MATCH")
-        if not a.chosen and item.title and not item.unreadable:
-
-            def ranking(results: list[Candidate]) -> list[Candidate]:
-                top_n = cfg.get("match.top_n", 5)
-                return rank(results, item.title, item.authors, item.series, top_n)
-
-            def plausible(results: list[Candidate]) -> bool:
-                ranked = ranking(results)
-                return bool(ranked) and ranked[0].score >= _plausible_score(app)
-
-            if found is None:
-                author = item.authors[0] if item.authors else None
-                found = providers.search(app, item.title, author, enough=plausible)
-            ranked = ranking(found)
-            a.candidates = ranked
-            a.confidence = ranked[0].score if ranked else 0.0
-            if not ranked:
-                if "NO_MATCH" not in a.flags:
-                    a.flags.append("NO_MATCH")
-            elif is_single_match(
-                ranked, cfg.threshold("match.auto_threshold"), cfg.threshold("match.margin")
-            ):
-                a.chosen = ranked[0]
-            else:
-                a.flags.append("MULTIPLE_CANDIDATES" if len(ranked) > 1 else "LOW_CONFIDENCE")
-    except ProviderError as e:
-        a.pending_reason = str(e)
+    lk = looked if looked is not None else look_up(app, item, found=found)
+    a.flags += lk.flags
+    a.candidates = lk.candidates
+    a.chosen = lk.chosen
+    a.confidence = lk.confidence
+    a.pending_reason = lk.pending_reason
 
     if a.chosen:
         dup = cat.duplicate_info(app, a.chosen)
@@ -276,10 +310,18 @@ def _accept(
     return cid
 
 
-def ingest(app: App, item: IngestInput, *, found: list[Candidate] | None = None) -> dict[str, Any]:
+def ingest(
+    app: App,
+    item: IngestInput,
+    *,
+    found: list[Candidate] | None = None,
+    looked: Lookup | None = None,
+) -> dict[str, Any]:
     """Assess, then accept or stage. Returns the item's public view."""
     item_id = uuid7()
-    a = assess(app, item, found=found)
+    if looked is None:
+        looked = look_up(app, item, found=found)  # before the write lock, not inside it
+    a = assess(app, item, looked=looked)
     raw = item.model_dump(exclude_defaults=True)
     raw["source"] = item.source
     if a.isbn13:
@@ -361,6 +403,7 @@ def view(
         out["near_authors"] = assessment.near_authors
     if r["resolution"]:
         out["resolution"] = json.loads(r["resolution"])
+    out["group"] = group_of(out)
     return out
 
 
@@ -655,6 +698,33 @@ def add_batch(
     or ``unreadable``; ``split`` entries carry ``books``; ``missed`` entries are
     books seen between regions.
     """
+    return stage_prepared(app, prepare_batch(app, batch, source=source))
+
+
+def prepare_batch(
+    app: App, batch: dict[str, Any] | list[Any], *, source: str = "agent"
+) -> list[tuple[IngestInput, Lookup]]:
+    """Read a batch and do all its provider lookups, without taking the write lock.
+
+    ``stage_prepared`` then stages the result in one short transaction, so other
+    writers (the task queue, the GUI, feeds) are not locked out during the lookups.
+    """
+    inputs = _batch_inputs(app, batch, source=source)
+    found = _prefetch(app, inputs)
+    return [(item, look_up(app, item, found=found.get(n))) for n, item in enumerate(inputs)]
+
+
+def stage_prepared(app: App, prepared: list[tuple[IngestInput, Lookup]]) -> dict[str, Any]:
+    """Stage a prepared batch as one transaction. Duplicate and author checks run here,
+    against the catalogue as it is now, so earlier items in the batch count for later ones."""
+    with app.write():
+        results = [ingest(app, item, looked=lk) for item, lk in prepared]
+    for n, r in enumerate(results, 1):
+        r["number"] = n
+    return summarise(results)
+
+
+def _batch_inputs(app: App, batch: dict[str, Any] | list[Any], *, source: str) -> list[IngestInput]:
     if isinstance(batch, list):
         batch = {"items": batch}
     photo_id = batch.get("photo_id")
@@ -693,11 +763,7 @@ def add_batch(
         )
     for entry in batch.get("items", []):
         inputs.append(_to_input({**shared, **entry}))
-    found = _prefetch(app, inputs)
-    results = [ingest(app, item, found=found.get(n)) for n, item in enumerate(inputs)]
-    for n, r in enumerate(results, 1):
-        r["number"] = n
-    return summarise(results)
+    return inputs
 
 
 def _unsure(app: App, book: dict[str, Any], *, shared_code: bool) -> bool:
@@ -743,12 +809,140 @@ def _to_input(d: dict[str, Any]) -> IngestInput:
     return IngestInput(**fields)
 
 
+GROUPS = {
+    "exact": "one clear match whose title and author equal the reading",
+    "choose": "several candidates to choose from",
+    "check": "one candidate, but something needs a look",
+    "no_match": "no candidate found",
+    "unreadable": "the region could not be read",
+    "pending": "lookup failed, will be retried",
+}
+
+
+def _exact(inp: dict[str, Any], cand: dict[str, Any]) -> bool:
+    """The reading's title and an author's surname equal the candidate's."""
+    title, authors = inp.get("title"), inp.get("authors") or []
+    if not title or not authors:
+        return False
+    t = normalise_title(title)
+    cand_titles = {
+        normalise_title(cand["title"]),
+        normalise_title(cand["title"].split(":")[0]),
+        normalise_title(f"{cand['title']} {cand.get('subtitle') or ''}"),
+    }
+    return t in cand_titles and bool(
+        {surname(a) for a in authors} & {surname(a) for a in cand["authors"]}
+    )
+
+
+def group_of(item: dict[str, Any]) -> str | None:
+    """Which kind of decision an open item needs (see GROUPS); None once it is settled."""
+    if item["state"] not in ("pending", "needs_input"):
+        return None
+    flags = set(item["flags"])
+    if item["state"] == "pending":
+        return "pending"
+    if "UNREADABLE_REGION" in flags:
+        return "unreadable"
+    if not item["candidates"]:
+        return "no_match"
+    if "MULTIPLE_CANDIDATES" in flags:
+        return "choose"
+    if flags <= {"NO_ISBN"} and _exact(item["input"], item["candidates"][0]):
+        return "exact"
+    return "check"
+
+
+def confirm(app: App, item_ids: list[str]) -> dict[str, Any]:
+    """Accept ``exact`` items that a person confirmed together, after seeing their titles.
+
+    Every item must be open and in the ``exact`` group, or nothing is accepted. One that
+    turns out to duplicate a copy accepted earlier in the same call is left staged, flagged,
+    so that the person is asked about the second copy.
+    """
+    if not item_ids:
+        raise UsageError("give the IDs of the items to confirm")
+    item_ids = list(dict.fromkeys(item_ids))
+    with app.write() as db:
+        views = [view(app, i) for i in item_ids]
+        wrong = [v["id"] for v in views if v["group"] != "exact"]
+        if wrong:
+            raise UsageError(
+                f"{len(wrong)} item(s) are not open single exact matches; confirm them one by one",
+                data={"item_ids": wrong},
+            )
+        accepted, left = [], []
+        for item_id in item_ids:
+            row, item, cands = _load(app, item_id)
+            raw = json.loads(row["raw"])
+            dup = cat.duplicate_info(app, cands[0])
+            if dup:
+                flags = [
+                    f
+                    for f in REASON_CODES
+                    if f in {*json.loads(row["flags"]), "POSSIBLE_DUPLICATE"}
+                ]
+                db.update("ingest_items", {"id": item_id}, {"flags": flags})
+                app.log(
+                    "ingest.resolve_partial", "ingest_item", item_id, {"problems": ["duplicate"]}
+                )
+                left.append(item_id)
+                continue
+            _accept(
+                app,
+                item_id,
+                cands[0],
+                raw.get("location_id"),
+                item,
+                {"pick": 1, "confirm": "group", "group": "exact", "by": app.actor},
+            )
+            accepted.append(item_id)
+    return {
+        "accepted": len(accepted),
+        "left": [view(app, i) for i in left],
+    }
+
+
+def question_line(r: dict[str, Any]) -> str:
+    """One short line about a staged item: what was read, and the top candidate."""
+    inp = r["input"]
+    read = inp.get("title") or inp.get("isbn13") or inp.get("raw_code")
+    if inp.get("unreadable"):
+        read = f"unreadable ({inp['unreadable']})"
+    line = (read or "?") + (f" / {', '.join(inp['authors'])}" if inp.get("authors") else "")
+    if r["candidates"]:
+        c = r["candidates"][0]
+        line += f" -> {c['title']}"
+        if c["authors"]:
+            line += f" / {', '.join(c['authors'][:2])}"
+        if c.get("year"):
+            line += f" {c['year']}"
+        if len(r["candidates"]) > 1:
+            line += f" (+{len(r['candidates']) - 1} more)"
+    return line
+
+
 def summarise(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Counts, groups and one short line per question. Full items are under ``items``;
+    the CLI leaves them out unless asked (``--full``), as they run to hundreds of KB."""
     accepted = [r for r in results if r["status"] == "accepted"]
     staged = [r for r in results if r["status"] == "staged"]
+    groups: dict[str, int] = {}
+    for r in staged:
+        groups[r["group"]] = groups.get(r["group"], 0) + 1
     return {
         "accepted": len(accepted),
         "staged": len(staged),
+        "groups": groups,
+        "questions": [
+            {
+                "number": r.get("number"),
+                "id": r["id"],
+                "group": r["group"],
+                "flags": r["flags"],
+                "line": question_line(r),
+            }
+            for r in staged
+        ],
         "items": results,
-        "questions": [r for r in staged],
     }

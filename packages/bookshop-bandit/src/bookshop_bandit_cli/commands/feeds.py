@@ -36,6 +36,12 @@ def _feed_text(f: dict) -> str:
         else:
             lines.append("  " + sentence({**p, "status": p["outcome"]}))
     lines += [f"  {sentence(m)}" for m in f["messages"]]
+    listed = {m["message_id"] for m in f["messages"]}
+    lines += [
+        f"  checked again: {sentence(m)}"
+        for m in f.get("rechecked", [])
+        if m["message_id"] not in listed
+    ]
     return "\n".join(lines + [f"  warning: {w}" for w in f["warnings"]])
 
 
@@ -114,6 +120,21 @@ def register(app: typer.Typer) -> None:
             text = f"not released: {sentence(res['message'])}"
         text = "\n".join([text, *(f"warning: {w}" for w in res["warnings"])])
         emit(res, text, code=EXIT_OK if res["released"] else EXIT_STAGED)
+
+    @fd.command("dismiss")
+    def feeds_dismiss(
+        message_id: str = typer.Argument(..., help="message_id from held_mail in `context`."),
+        feed: Optional[str] = typer.Option(None, "--feed", help="If several feeds have it."),
+        undo: bool = typer.Option(False, "--undo", help="List the message again."),
+    ) -> None:
+        """Stop listing a held message in context and reports. It can still be released."""
+        from bookshop_bandit_core.feeds import dismiss, sentence
+
+        res = dismiss(get_app(), message_id, feed, undo=undo)
+        emit(
+            res,
+            f"{'dismissed' if res['dismissed'] else 'listed again'}: {sentence(res['message'])}",
+        )
 
     nt = typer.Typer(help="Outbound notifications.", no_args_is_help=True)
     app.add_typer(nt, name="notify")

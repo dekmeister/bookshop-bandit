@@ -13,12 +13,26 @@ from .errors import NotFound, UsageError, ValidationError
 from .ids import uuid7
 
 KINDS = ("read_regions", "parse_text", "parse_correction", "audit_match")
-APPLIERS: dict[str, Callable[[App, dict[str, Any], dict[str, Any]], dict[str, Any]]] = {}
+APPLIERS: dict[str, Callable[..., dict[str, Any]]] = {}
+PREPARERS: dict[str, Callable[[App, dict[str, Any], dict[str, Any]], Any]] = {}
 
 
 def applier(kind: str):
+    """What a valid output does, inside the submit's write transaction. If the kind also
+    has a preparer, the applier gets its result as ``prepared``."""
+
     def deco(fn):
         APPLIERS[kind] = fn
+        return fn
+
+    return deco
+
+
+def preparer(kind: str):
+    """Slow work for an output (book lookups), done before the write lock is taken."""
+
+    def deco(fn):
+        PREPARERS[kind] = fn
         return fn
 
     return deco
@@ -48,7 +62,7 @@ def enqueue(app: App, kind: str, payload: dict[str, Any], *, dedupe_key: str | N
     return tid
 
 
-def _view(row: Any, *, with_input: bool = True) -> dict[str, Any]:
+def _view(row: Any, *, with_input: bool = True, with_output: bool = True) -> dict[str, Any]:
     out = {
         k: row[k]
         for k in (
@@ -67,7 +81,7 @@ def _view(row: Any, *, with_input: bool = True) -> dict[str, Any]:
         out["input"] = json.loads(row["input"])
         out["output_schema"] = f"schema/llm/{row['kind']}.json"
         out["schema"] = schemas.load(f"llm/{row['kind']}")
-    if row["output"]:
+    if with_output and row["output"]:
         out["output"] = json.loads(row["output"])
     return out
 
@@ -136,6 +150,12 @@ def claim(
 
 
 def submit(app: App, task_id: str, output: Any, *, provider: str | None = None) -> dict[str, Any]:
+    """Validate an output, then mark the task done and apply the output as one transaction.
+
+    Lookups run first, outside the write lock, so a long submit does not lock out
+    ``tasks next``, the GUI or the feeds. The status is checked again under the lock: of two
+    submits of one task, only the first applies.
+    """
     from . import reports  # noqa: F401 - registers the parse_correction applier
 
     row = app.db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,))
@@ -150,7 +170,12 @@ def submit(app: App, task_id: str, output: Any, *, provider: str | None = None) 
             f"output does not match schema/llm/{row['kind']}.json",
             data={"errors": errs[:20], "task_id": task_id},
         )
+    kind, payload = row["kind"], json.loads(row["input"])
+    extra = {"prepared": PREPARERS[kind](app, payload, output)} if kind in PREPARERS else {}
     with app.write() as db:
+        row = db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,))
+        if row["status"] == "done":
+            raise UsageError("task is already done: another submit finished first")
         db.update(
             "llm_tasks",
             {"id": task_id},
@@ -163,14 +188,14 @@ def submit(app: App, task_id: str, output: Any, *, provider: str | None = None) 
                 "provider": provider or row["provider"] or app.actor,
             },
         )
-        app.log("task.done", "llm_task", task_id, {"kind": row["kind"]})
-        applied = (
-            APPLIERS[row["kind"]](app, json.loads(row["input"]), output)
-            if row["kind"] in APPLIERS
-            else {}
-        )
+        app.log("task.done", "llm_task", task_id, {"kind": kind})
+        applied = APPLIERS[kind](app, payload, output, **extra) if kind in APPLIERS else {}
     return {
-        "task": _view(db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,)), with_input=False),
+        "task": _view(
+            db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,)),
+            with_input=False,
+            with_output=False,  # the caller sent it; echoing it doubles a large result
+        ),
         "applied": applied,
     }
 
@@ -209,18 +234,13 @@ def get(app: App, task_id: str) -> dict[str, Any]:
 
 
 # -- appliers: what a valid output does -------------------------------------------------
-@applier("read_regions")
-def _apply_read_regions(
-    app: App, payload: dict[str, Any], output: dict[str, Any]
-) -> dict[str, Any]:
-    from . import staging
-
+def _regions_batch(payload: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
     regions = [
         r
         for r in output.get("regions", [])
         if not r.get("not_a_book") and not r.get("same_book_as")
     ]
-    batch = {
+    return {
         "photo_id": payload.get("photo_id"),
         "location": payload.get("location"),
         "regions": regions,
@@ -228,15 +248,31 @@ def _apply_read_regions(
         "source": payload.get("source", "vision"),
         "tags": payload.get("tags", []),
     }
-    if payload.get("audit_id"):
-        return {"audit_id": payload["audit_id"], "note": "audit observations arrive in M7"}
-    return staging.add_batch(app, batch)
 
 
-@applier("parse_text")
-def _apply_parse_text(app: App, payload: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
+@preparer("read_regions")
+def _prepare_read_regions(app: App, payload: dict[str, Any], output: dict[str, Any]) -> Any:
     from . import staging
 
+    if payload.get("audit_id"):
+        return None
+    return staging.prepare_batch(app, _regions_batch(payload, output))
+
+
+@applier("read_regions")
+def _apply_read_regions(
+    app: App, payload: dict[str, Any], output: dict[str, Any], prepared: Any = None
+) -> dict[str, Any]:
+    from . import staging
+
+    if payload.get("audit_id"):
+        return {"audit_id": payload["audit_id"], "note": "audit observations arrive in M7"}
+    if prepared is None:
+        prepared = staging.prepare_batch(app, _regions_batch(payload, output))
+    return staging.stage_prepared(app, prepared)
+
+
+def _text_batch(payload: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
     location = payload.get("location") or output.get("location")
     items = []
     for b in output.get("books", []):
@@ -247,11 +283,26 @@ def _apply_parse_text(app: App, payload: dict[str, Any], output: dict[str, Any])
                 "location": b.get("location") or location,
             }
         )
-    return staging.add_batch(
-        app,
-        {
-            "items": items,
-            "source": payload.get("source", "parse_text"),
-            "tags": payload.get("tags", []),
-        },
-    )
+    return {
+        "items": items,
+        "source": payload.get("source", "parse_text"),
+        "tags": payload.get("tags", []),
+    }
+
+
+@preparer("parse_text")
+def _prepare_parse_text(app: App, payload: dict[str, Any], output: dict[str, Any]) -> Any:
+    from . import staging
+
+    return staging.prepare_batch(app, _text_batch(payload, output))
+
+
+@applier("parse_text")
+def _apply_parse_text(
+    app: App, payload: dict[str, Any], output: dict[str, Any], prepared: Any = None
+) -> dict[str, Any]:
+    from . import staging
+
+    if prepared is None:
+        prepared = staging.prepare_batch(app, _text_batch(payload, output))
+    return staging.stage_prepared(app, prepared)

@@ -12,6 +12,7 @@ report asked about.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tempfile
@@ -109,19 +110,27 @@ def _plain(text: str | None) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in text or "").split())
 
 
+def _stored_checks(receipt: dict[str, Any]) -> dict[str, Any] | None:
+    """The checks stored in ``error`` (JSON), or None if handling the message raised an error."""
+    try:
+        checks = json.loads(receipt["error"] or "{}")
+    except ValueError:
+        return None
+    return checks if isinstance(checks, dict) else None
+
+
 def _reason(receipt: dict[str, Any]) -> str:
     """Why a message was held, in plain words. ``error`` holds the checks (JSON) or an error."""
     error = receipt["error"]
-    try:
-        checks = json.loads(error or "{}")
-    except ValueError:
-        checks = None
-    if not isinstance(checks, dict):  # handling it raised an error
+    checks = _stored_checks(receipt)
+    if checks is None:  # handling it raised an error
         times = receipt.get("attempts") or 1
         return f"processing failed {times} time{'s' if times != 1 else ''}, last error: " + _plain(
             error
         )
-    if receipt["status"] == "unrouted":
+    if checks.get("would_pass"):
+        return "it passes the checks now, so it can be released"
+    if checks.get("outcome", receipt["status"]) == "unrouted":
         if checks.get("route"):
             return f"addressed to '{_plain(checks['route'])}', so not for this instance"
         if "route" in checks:
@@ -139,8 +148,13 @@ def _reason(receipt: dict[str, Any]) -> str:
 
 
 def describe(receipt: dict[str, Any]) -> dict[str, Any]:
-    """A message that was not processed: who sent it, when, and the reason."""
-    return {
+    """A message that was not processed: who sent it, when, and the reason.
+
+    ``checked`` is when the reason was last worked out; ``would_pass`` says whether the
+    message passes the checks with the current config (quarantined messages only).
+    """
+    checks = _stored_checks(receipt) or {}
+    out = {
         "feed": receipt["feed"],
         "message_id": receipt["message_id"],
         "status": receipt["status"],
@@ -148,7 +162,11 @@ def describe(receipt: dict[str, Any]) -> dict[str, Any]:
         "subject": _plain(receipt["subject"]),
         "received": receipt["received"],
         "reason": _reason(receipt),
+        "checked": checks.get("checked") or receipt.get("updated"),
     }
+    if receipt["status"] == "quarantined" and _stored_checks(receipt) is not None:
+        out["would_pass"] = bool(checks.get("would_pass"))
+    return out
 
 
 def sentence(message: dict[str, Any]) -> str:
@@ -160,9 +178,13 @@ def sentence(message: dict[str, Any]) -> str:
     )
 
 
+HELD = "status IN ('quarantined', 'unrouted', 'failed') AND dismissed IS NULL"
+
+
 def held_mail(app: App, limit: int = 20) -> dict[str, Any]:
-    """Mail that was received but not processed: counts, and the newest messages."""
-    where = "FROM feed_receipts WHERE status IN ('quarantined', 'unrouted', 'failed')"
+    """Mail that was received but not processed and not dismissed: counts, and the newest
+    messages."""
+    where = f"FROM feed_receipts WHERE {HELD}"
     rows = app.db.all(f"SELECT * {where} ORDER BY received DESC LIMIT ?", (limit,))
     counts = app.db.all(f"SELECT status, count(*) AS n {where} GROUP BY status")
     return {
@@ -171,8 +193,124 @@ def held_mail(app: App, limit: int = 20) -> dict[str, Any]:
     }
 
 
-def _checks(env: Envelope) -> str:
-    return json.dumps({**env.verification, "route": env.route})
+def _fingerprint(app: App, name: str) -> str:
+    """Changes when anything the checks depend on changes: the feed's settings, its token,
+    the instance slug. A held message is checked again only after such a change."""
+    basis = json.dumps(
+        [
+            feed_configs(app).get(name),
+            app.config.secret(f"feeds.{name}.token"),
+            app.instance["slug"],
+        ],
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(basis.encode()).hexdigest()[:16]
+
+
+def _checks(env: Envelope, outcome: str | None = None, *, config: str | None = None) -> str:
+    """The checks as stored in a receipt's ``error``, with the config ``_fingerprint`` they
+    were made under. With ``outcome`` (a later check), also the verdict and when it was
+    reached."""
+    checks = {**env.verification, "route": env.route}
+    if config:
+        checks["config"] = config
+    if outcome:
+        checks |= {"outcome": outcome, "would_pass": outcome == "processed"}
+        checks["checked"] = timeutil.now()
+    return json.dumps(checks)
+
+
+def _store_checks(app: App, env: Envelope, outcome: str) -> None:
+    # 'updated' is left alone: reports use it to find new problems, and this is not one
+    checks = _checks(env, outcome, config=_fingerprint(app, env.feed))
+    with app.write() as db:
+        db.update(
+            "feed_receipts", {"feed": env.feed, "message_id": env.message_id}, {"error": checks}
+        )
+
+
+def _find_all(source, message_ids: list[str]) -> dict[str, Envelope]:
+    if not message_ids:
+        return {}
+    if hasattr(source, "find_all"):
+        return source.find_all(message_ids)
+    if hasattr(source, "find"):
+        return {m: e for m in message_ids if (e := source.find(m)) is not None}
+    wanted = set(message_ids)
+    return {e.message_id: e for e in source.fetch(None) if e.message_id in wanted}
+
+
+def recheck(
+    app: App,
+    name: str,
+    source,
+    cfg: dict[str, Any],
+    *,
+    store: bool = True,
+    limit: int = 20,
+    skip: set[str] | frozenset[str] = frozenset(),
+) -> list[dict[str, Any]]:
+    """Check held (quarantined, not dismissed) messages again once the config they were
+    checked under has changed, so that their reasons are current. Mail is not downloaded
+    again while the config stays the same. Never releases a message: that needs a person
+    (feeds release). Messages held because handling them failed are not checked again."""
+    config = _fingerprint(app, name)
+    receipts = [
+        dict(r)
+        for r in app.db.all(
+            "SELECT * FROM feed_receipts WHERE feed = ? AND status = 'quarantined'"
+            " AND dismissed IS NULL ORDER BY received DESC LIMIT ?",
+            (name, limit),
+        )
+    ]
+    receipts = [
+        r
+        for r in receipts
+        if r["message_id"] not in skip
+        and (checks := _stored_checks(r)) is not None
+        and checks.get("config") != config
+    ]
+    found = _find_all(source, [r["message_id"] for r in receipts])
+    out = []
+    for receipt in receipts:
+        env = found.get(receipt["message_id"])
+        if env is None:  # no longer in either mailbox: keep what is known
+            continue
+        outcome = classify(app, cfg, env)
+        if store:
+            _store_checks(app, env, outcome)
+        out.append(describe({**receipt, "error": _checks(env, outcome, config=config)}))
+    return out
+
+
+def dismiss(
+    app: App, message_id: str, feed: str | None = None, *, undo: bool = False
+) -> dict[str, Any]:
+    """Stop listing a held message in context and reports (or list it again with ``undo``).
+    The message itself is not touched, and can still be released."""
+    receipts = [
+        dict(r)
+        for r in app.db.all("SELECT * FROM feed_receipts WHERE message_id = ?", (message_id,))
+        if feed in (None, r["feed"])
+    ]
+    if not receipts:
+        raise NotFound(f"no message {message_id} has been received")
+    if len(receipts) > 1:
+        raise UsageError("more than one feed received this message: name one with --feed")
+    receipt = receipts[0]
+    if receipt["status"] not in ("quarantined", "unrouted"):
+        raise UsageError(f"the message is {receipt['status']}: only held mail can be dismissed")
+    key = {"feed": receipt["feed"], "message_id": message_id}
+    with app.write() as db:
+        db.update("feed_receipts", key, {"dismissed": None if undo else timeutil.now()})
+        app.log(
+            "feed.undismiss" if undo else "feed.dismiss",
+            "feed_receipt",
+            f"{receipt['feed']}:{message_id}",
+            source=f"feed:{receipt['feed']}",
+        )
+    return {"dismissed": not undo, "message": describe(_receipt(app, receipt["feed"], message_id))}
 
 
 def _route_defaults(app: App, cfg: dict[str, Any], env: Envelope) -> tuple[str | None, list[str]]:
@@ -451,7 +589,8 @@ def _log(app: App, env: Envelope, what: str, data: dict[str, Any]) -> None:
 def release(app: App, message_id: str, feed: str | None = None) -> dict[str, Any]:
     """Check one quarantined message again with the current config; process it if it passes.
 
-    There is no way to skip the checks. A message that still fails is left as it was.
+    There is no way to skip the checks. A message that still fails stays quarantined, with
+    its reason brought up to date.
     """
     receipts = [
         dict(r)
@@ -473,8 +612,12 @@ def release(app: App, message_id: str, feed: str | None = None) -> dict[str, Any
         raise NotFound("the message is no longer in the feed's mailbox or its quarantine mailbox")
     outcome = classify(app, cfg, env)
     if outcome != "processed":
-        now = {**receipt, "status": outcome, "error": _checks(env)}
-        return {"released": False, "message": describe(now), "warnings": []}
+        _store_checks(app, env, outcome)
+        return {
+            "released": False,
+            "message": describe(_receipt(app, name, message_id)),
+            "warnings": [],
+        }
     acks = _Acks(app, source, name)
     status = _work(app, acks, cfg, env, release=True)
     warnings = acks.finish()
@@ -514,8 +657,10 @@ def _incoming(source, cursor: str | None, handled) -> tuple[list[str], Iterable[
 
 def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict[str, Any]:
     """Handle new mail. Per feed: counts for this run, ``skipped`` (processed earlier), ``held``
-    (quarantined or unrouted earlier, still in the feed), the ``messages`` not processed, and
-    ``warnings`` about handled messages that could not be moved."""
+    (quarantined or unrouted earlier, still in the feed), the ``messages`` not processed,
+    ``rechecked`` (quarantined messages checked again with the current config, wherever they
+    are now; see ``recheck``) and ``warnings`` about handled messages that could not be moved.
+    """
     names = [feed] if feed else sorted(feed_configs(app))
     summary: dict[str, Any] = {"feeds": []}
     for name in names:
@@ -575,7 +720,9 @@ def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict
                 )
                 continue
             if outcome != "processed":
-                _set_receipt(app, env, status=outcome, error=_checks(env))
+                _set_receipt(
+                    app, env, status=outcome, error=_checks(env, config=_fingerprint(app, name))
+                )
                 messages.append(describe(_receipt(app, name, env.message_id)))
                 _log(app, env, outcome, {"sender": env.sender})
                 acks.ack(env.message_id, outcome)
@@ -585,13 +732,22 @@ def process(app: App, feed: str | None = None, *, dry_run: bool = False) -> dict
             if status != "processed":
                 messages.append(describe(_receipt(app, name, env.message_id)))
             counts[status] += 1
+        rechecked = recheck(app, name, source, cfg, store=not dry_run, skip=seen)
+        current = {m["message_id"]: m for m in rechecked}
+        messages = [current.get(m["message_id"], m) for m in messages]
         if not dry_run and getattr(source, "cursor", None):
             with app.write() as db:
                 db.conn.execute(
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                     (_cursor_key(name), source.cursor),
                 )
-        entry = {"feed": name, **counts, "messages": messages, "warnings": acks.finish()}
+        entry = {
+            "feed": name,
+            **counts,
+            "messages": messages,
+            "rechecked": rechecked,
+            "warnings": acks.finish(),
+        }
         if dry_run:
             entry["plan"] = plan
         summary["feeds"].append(entry)

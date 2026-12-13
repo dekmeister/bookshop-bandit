@@ -220,6 +220,18 @@ class JmapFeed:
                 return next(iter(self.get([message_id])), None)
         return None
 
+    def find_all(self, message_ids: list[str]) -> dict[str, Envelope]:
+        """Several messages, from the feed mailbox or the quarantine mailbox, checked afresh.
+        Each mailbox is scanned once."""
+        wanted, jids = set(message_ids), {}
+        for box in (self._box("mailbox"), self._box("quarantine_mailbox")):
+            if box:
+                for mid, jid in self._scan(box).items():
+                    if mid in wanted:
+                        jids.setdefault(mid, jid)
+        self._jmap_ids.update(jids)
+        return {e.message_id: e for e in self.get(list(jids))} if jids else {}
+
     def _scan(self, box: str) -> dict[str, str]:
         """Message-ID -> JMAP id for a whole mailbox, oldest first."""
         out: dict[str, str] = {}

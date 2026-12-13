@@ -16,7 +16,11 @@ from ..output import emit, get_app
 
 
 def _read_json(path: Path) -> object:
-    text = sys.stdin.read() if str(path) == "-" else Path(path).read_text(encoding="utf-8")
+    try:
+        text = sys.stdin.read() if str(path) == "-" else Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        where = Path(path).resolve() if str(path) != "-" else "stdin"
+        raise UsageError(f"cannot read {where}: {e}") from e
     try:
         return json.loads(text)
     except json.JSONDecodeError as e:
@@ -48,7 +52,18 @@ def _item_line(r: dict) -> str:
 
 def _summary_text(d: dict) -> str:
     head = f"accepted {d['accepted']}, staged {d['staged']}"
-    return "\n".join([head] + [_item_line(q) for q in d["questions"]])
+    if d.get("groups"):
+        head += " (" + ", ".join(f"{g} {n}" for g, n in d["groups"].items()) + ")"
+    lines = [f"{q['number'] or '-'}. [{q['group']}] {q['line']}" for q in d["questions"]]
+    return "\n".join([head] + lines)
+
+
+def _compact(summary: dict, full: bool) -> dict:
+    """Leave out the full items unless --full: stage list --json gives them too."""
+    return summary if full else {k: v for k, v in summary.items() if k != "items"}
+
+
+_FULL = typer.Option(False, "--full", help="Include every item in full (large).")
 
 
 def register(app: typer.Typer) -> None:
@@ -67,6 +82,7 @@ def register(app: typer.Typer) -> None:
         location: Optional[str] = typer.Option(None, "--location", "-l"),
         confidence: Optional[float] = typer.Option(None, "--confidence"),
         source: str = typer.Option("agent", "--source"),
+        full: bool = _FULL,
     ) -> None:
         """Submit candidates: one item from options, or a batch (schema/cli/stage-add.json)."""
         a = get_app()
@@ -89,18 +105,41 @@ def register(app: typer.Typer) -> None:
                 confidence=confidence,
             )
             res = staging.summarise([staging.ingest(a, item)])
-        emit(res, _summary_text, code=EXIT_STAGED if res["staged"] else 0)
+        emit(_compact(res, full), _summary_text, code=EXIT_STAGED if res["staged"] else 0)
 
     @stage.command("list")
     def stage_list(
         status: str = typer.Option(
             "open", "--status", help="open|all|pending|needs_input|accepted|rejected"
-        )
+        ),
+        group: Optional[str] = typer.Option(
+            None, "--group", help="exact|choose|check|no_match|unreadable|pending"
+        ),
+        photo: Optional[str] = typer.Option(None, "--photo", help="Only items from this photo."),
     ) -> None:
-        """List staged items, numbered, with candidates and reason codes."""
-        items = staging.list_items(get_app(), status)
+        """List staged items, numbered, with candidates, reason codes and group."""
+        if group and group not in staging.GROUPS:
+            raise UsageError(f"group must be one of {', '.join(staging.GROUPS)}")
+        items = [
+            r
+            for r in staging.list_items(get_app(), status)
+            if (not group or r["group"] == group)
+            and (not photo or (r["photo"] or {}).get("photo_id") == photo)
+        ]
         emit(
             {"items": items}, lambda d: "\n".join(_item_line(r) for r in items) or "nothing staged"
+        )
+
+    @stage.command("confirm")
+    def stage_confirm(item_ids: List[str]) -> None:
+        """Accept several single exact matches (stage list --group exact) after one yes from a
+        person who has seen their titles. Anything else must be resolved one by one."""
+        res = staging.confirm(get_app(), item_ids)
+        emit(
+            res,
+            lambda d: f"accepted {d['accepted']}"
+            + "".join(f"\nleft staged (already held): {_item_line(r)}" for r in d["left"]),
+            code=EXIT_STAGED if res["left"] else 0,
         )
 
     @stage.command("resolve")
@@ -185,10 +224,13 @@ def register(app: typer.Typer) -> None:
     def tasks_submit(
         task_id: str,
         output: Path = typer.Option(..., "--output", help="JSON file ('-' for stdin)."),
+        full: bool = _FULL,
     ) -> None:
         """Submit a task's output; it is schema-validated, then applied (e.g. staged)."""
         res = tasks.submit(get_app(), task_id, _read_json(output))
         applied = res.get("applied") or {}
+        if "accepted" in applied:
+            applied = res["applied"] = _compact(applied, full)
         staged = applied.get("staged", 0) if isinstance(applied, dict) else 0
         emit(
             res,

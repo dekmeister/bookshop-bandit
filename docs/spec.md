@@ -125,7 +125,7 @@ noted. Bibliographic and holdings rows carry `created` and `updated`.
 | `llm_tasks` | `kind`, `status` (queued, claimed, done, failed), `input`, `output`, `provider`, `lease_until`, `attempts`, `error`, `dedupe_key` |
 | `photos` | `sha256` (unique), `path`, `taken_at`, `source`, `width`, `height`, `location_id`, `prep_dir` |
 | `photo_regions` | `photo_id`, `idx` (the region number), `kind` (spine, cover, barcode), `bbox`, `rotation`, `crop_path`, `ocr_text`, `ocr_confidence`, `barcode`, `ingest_item_id`, `copy_id` |
-| `feed_receipts` | key (`feed`, `message_id`); `status` (processing, processed, failed, quarantined, unrouted), `sender`, `subject`, `ingest_item_ids`, `task_ids`, `attempts`, `error`, `acked` |
+| `feed_receipts` | key (`feed`, `message_id`); `status` (processing, processed, failed, quarantined, unrouted), `sender`, `subject`, `ingest_item_ids`, `task_ids`, `attempts`, `error` (the checks, or the last error), `acked`, `dismissed` |
 | `reports` / `report_items` | `channel`, `sent`, `in_reply_to`, `thread_ref`, `subject`, `body` / `number`, `entity`, `entity_id`, `question` |
 | `field_provenance`, `api_cache`, `events`, `meta` | Per-field source; raw provider responses; the append-only change log (enforced by triggers); key-value metadata |
 | `audits` / `audit_findings` *(planned)* | `location_id`, `started`, `closed` / `outcome` (found, missing, misplaced, unknown), `copy_id`, `region_id`, `resolved` |
@@ -178,6 +178,15 @@ a confident spine read with one match is staged as `NO_ISBN` and resolves with o
 word. That is how SC-14 is met by construction. `--allow-duplicate` confirms an
 extra copy up front.
 
+**Review groups:** each open item is in one group, by the decision it needs: `exact`
+(one clear match whose title and an author's surname equal the reading), `choose`
+(`MULTIPLE_CANDIDATES`), `check` (one candidate with something to look at), `no_match`,
+`unreadable` and `pending`. `stage confirm ID…` accepts several `exact` items after one
+yes from a person who has seen their titles, so it keeps the rule above. It refuses the
+whole call if any item is not `exact`. An item that turns out to be a second copy of
+one accepted in the same call is left staged as `POSSIBLE_DUPLICATE`. Spine matches
+identify the work, so books confirmed this way usually have no edition or ISBN.
+
 **Network down:** the item stays `pending` (not a question for a person). `stage
 retry` and `run` try it again.
 
@@ -204,7 +213,9 @@ A provider can also offer `BatchSearch`. Secrets go under `[<name>]` in
 - **Scoring:** normalised title similarity, author surname match and series cues.
   The top 5 are kept. A score above `match.auto_threshold`, with `match.margin` over
   the runner-up, counts as a single match. Otherwise the item is flagged
-  `MULTIPLE_CANDIDATES` or `NO_MATCH`.
+  `MULTIPLE_CANDIDATES` or `NO_MATCH`. Candidates are grouped by work first: by
+  `ol_work_key`, and by main title plus the first author's surname, because Open
+  Library often has several work records for one book.
 - **ISBN path:** normalise to ISBN-13 and validate the checksum. The edition joins an
   existing work on `ol_work_key`, or on normalised title plus first author.
 - **Etiquette:**
@@ -325,14 +336,22 @@ channels such as Telegram (24 h), or ntfy for input.
 - Attachments are limited to JPEG, PNG, HEIC and plain text, each ≤25 MB.
 - `feeds release MESSAGE_ID` re-checks one quarantined message against the current
   config and processes it only if it now passes. There is no override. A person
-  confirms each release.
+  confirms each release. A message that still fails stays quarantined, with its
+  reason updated.
 
 **Routing:** each instance reads only its own route (for example `books+attic@…`
 filed into a per-instance mailbox). Unrouted mail, meaning a plus-address for
 another slug or no route under `require_route = true`, is recorded and left in place.
 
 **Held mail:** quarantined, unrouted and failed messages are shown with their reason
-in `context`, in feed output and in reports.
+in `context`, in feed output and in reports. After the feed's config changes (its
+settings, its token or the instance slug), `feeds process` checks each quarantined
+message again, in the feed mailbox or the quarantine mailbox, and stores the current
+reason with `checked` and `would_pass`. It never releases one. While the config stays
+the same, held mail is not downloaded again. The recheck leaves `updated` alone, so a
+changed reason is not reported as a new problem. `feeds dismiss MESSAGE_ID` stops listing
+a held message in `context` and reports (`--undo` lists it again). The message stays
+held and can still be released.
 
 **Fast paths that skip the LLM:**
 - lines that are ISBNs
@@ -485,6 +504,15 @@ Skills are generic procedures. Everything specific to a household comes from dat
 3. Read the overview and contact sheets.
 4. `stage add --batch FILE`, validated against `schema/cli/stage-add.json`
 5. Present flagged items, then `stage resolve`. Anything unanswered stays staged.
+   With many items, summarise by review group and confirm the `exact` group with one
+   yes (`stage confirm`).
+
+**Task submit:** `tasks submit` does all book lookups before taking the write lock.
+It then marks the task done and stages the results as one short transaction, so other
+writers (`tasks next`, the GUI, the timer) are not locked out. The status is checked
+again under the lock, so of two overlapping submits of one task only the first
+applies. The output (also from `stage add`) is compact: counts, review groups and one
+line per question. `--full` adds every item.
 
 **shelf-audit *(planned, M7)*:** a cycle count, one case or room at a time:
 1. `audit start --location L` lists the expected copies.
@@ -547,9 +575,9 @@ directory. The actor comes from `$BOOKSHOP_BANDIT_ACTOR`, or else the OS user.
 | Tags | `tags group add`, `tags value add`, `tags list`, `tag ID group:value`, `untag ID group:value` |
 | Locations | `locations list\|show\|add\|rename\|alias` |
 | Vision and photos | `vision prep PHOTO [--location L]`, `vision eval DATASET`, `photos list\|show` |
-| Staging | `stage add [--batch FILE]`, `stage list`, `stage resolve ID …`, `stage reject ID`, `stage retry` |
-| LLM tasks | `tasks list\|next\|show\|retry`, `tasks submit ID --output FILE` |
-| Feeds and reports | `feeds list\|process\|test\|release`, `notify test NAME`, `reports preview\|list\|show` |
+| Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID …`, `stage confirm ID…`, `stage reject ID`, `stage retry` |
+| LLM tasks | `tasks list\|next\|show\|retry`, `tasks submit ID --output FILE [--full]` |
+| Feeds and reports | `feeds list\|process\|test\|release\|dismiss`, `notify test NAME`, `reports preview\|list\|show` |
 | Data | `export json [PATH]`, `import json PATH` |
 | Publish | `publish [--output NAME] [--dry-run] [--diff]` |
 | Batch run | `run`: process feeds, do the mechanical work, run any non-interactive provider, retry lookups, build the publish preview (push only if `publish.auto`), send reports, and write the JSON backup if `backup.export_path` is set |

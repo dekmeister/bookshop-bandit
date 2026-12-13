@@ -43,17 +43,29 @@ def score(
     return round(s, 4)
 
 
+def _work_keys(c: Candidate) -> set[str]:
+    """Keys under which two candidates count as one work: the Open Library work key, and the
+    main title with the first author's surname. Open Library often has several work records
+    for one book; told apart only by key, they tie on score and look like a choice."""
+    first = c.authors[0].name if c.authors else None
+    keys = {f"title:{work_match_key(c.title, None)}|{surname(first) if first else ''}"}
+    if c.ol_work_key:
+        keys.add(f"ol:{c.ol_work_key}")
+    return keys
+
+
 def group_by_work(cands: list[Candidate]) -> list[Candidate]:
-    """Collapse candidates for the same work from several providers (priority kept)."""
-    groups: dict[str, list[Candidate]] = {}
-    order: list[str] = []
+    """Collapse candidates for the same work, from one provider or several (priority kept)."""
+    groups: list[tuple[set[str], list[Candidate]]] = []
     for c in cands:
-        key = c.ol_work_key or work_match_key(c.title, c.authors[0].name if c.authors else None)
-        if key not in groups:
-            groups[key] = []
-            order.append(key)
-        groups[key].append(c)
-    return [merge_candidates(groups[k]) for k in order]
+        keys = _work_keys(c)
+        group = next((g for g in groups if g[0] & keys), None)
+        if group is None:
+            groups.append((keys, [c]))
+        else:
+            group[0].update(keys)
+            group[1].append(c)
+    return [merge_candidates(members) for _keys, members in groups]
 
 
 def rank(

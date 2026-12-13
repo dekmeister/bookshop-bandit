@@ -2,13 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bookshop-bandit.invalid/schema/cli/stage-summary.json",
   "title": "stage add --json output (also tasks submit 'applied')",
+  "description": "Compact by default: counts, groups and one line per question. 'items' only with --full.",
   "type": "object",
-  "required": ["ok", "accepted", "staged", "items", "questions"],
+  "required": ["ok", "accepted", "staged", "groups", "questions"],
   "properties": {
     "ok": {"const": true},
     "accepted": {"type": "integer"},
     "staged": {"type": "integer"},
-    "items": {"type": "array", "items": {"$ref": "_item.json"}},
-    "questions": {"type": "array", "items": {"$ref": "_item.json"}}
+    "groups": {"type": "object",
+      "propertyNames": {"enum": ["exact", "choose", "check", "no_match", "unreadable", "pending"]},
+      "additionalProperties": {"type": "integer"}},
+    "questions": {"type": "array", "items": {
+      "type": "object", "required": ["number", "id", "group", "flags", "line"],
+      "properties": {"number": {"type": ["integer", "null"]}, "id": {"type": "string"},
+                     "group": {"enum": ["exact", "choose", "check", "no_match", "unreadable", "pending"]},
+                     "flags": {"type": "array", "items": {"type": "string"}},
+                     "line": {"type": "string"}}}},
+    "items": {"type": "array", "items": {"$ref": "_item.json"}}
   }
 }

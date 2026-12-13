@@ -91,7 +91,7 @@ def _question(item: dict[str, Any]) -> str:
 
 def build(app: App, channel: str = "preview") -> dict[str, Any]:
     """Collect accepted counts, numbered questions and errors since the last report."""
-    from .feeds import describe, sentence
+    from .feeds import HELD, describe, sentence
 
     since = _last_sent(app, None if channel == "preview" else channel) or "0000"
     hwm = _last_hwm(app, None if channel == "preview" else channel)
@@ -106,8 +106,7 @@ def build(app: App, channel: str = "preview") -> dict[str, Any]:
     ]
     errors = []
     for r in app.db.all(
-        "SELECT * FROM feed_receipts"
-        " WHERE status IN ('quarantined', 'unrouted', 'failed') AND updated > ? ORDER BY updated",
+        f"SELECT * FROM feed_receipts WHERE {HELD} AND updated > ? ORDER BY updated",
         (since,),
     ):
         errors.append("Message " + sentence(describe(dict(r))))

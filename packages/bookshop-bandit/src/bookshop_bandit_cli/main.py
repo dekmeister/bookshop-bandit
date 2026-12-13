@@ -8,6 +8,7 @@ needs input, 4 not found, 5 provider/network failure, 6 lock held.
 from __future__ import annotations
 
 import sys
+import traceback
 from pathlib import Path
 from typing import Optional
 
@@ -99,6 +100,12 @@ def main(argv: list[str] | None = None) -> int:
         return e.exit_code if e.exit_code else EXIT_USAGE
     except typer.Abort:
         output.emit_error({"code": "ABORTED", "message": "aborted"})
+        return EXIT_ERROR
+    except Exception as e:  # noqa: BLE001 - last resort: an agent must still get JSON
+        if not state.json:
+            raise
+        traceback.print_exc(file=sys.stderr)
+        output.emit_error({"code": "INTERNAL", "message": f"{type(e).__name__}: {e}"})
         return EXIT_ERROR
     finally:
         output.reset()

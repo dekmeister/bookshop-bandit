@@ -352,9 +352,11 @@ def test_release_after_config_change(japp, moved):
     assert s.emails["e1"]["mailboxIds"] == {"mb-q" if moved else "mb-attic": True}
     receipt = dict(japp.db.one("SELECT * FROM feed_receipts WHERE sender LIKE 'sam@%'"))
 
-    res = release(japp, "e1@mail.example.com")  # still not allowed: nothing changes
+    res = release(japp, "e1@mail.example.com")  # still not allowed: stays held, reason current
     assert res["released"] is False and "allowed senders" in res["message"]["reason"]
-    assert dict(japp.db.one("SELECT * FROM feed_receipts WHERE sender LIKE 'sam@%'")) == receipt
+    after = dict(japp.db.one("SELECT * FROM feed_receipts WHERE sender LIKE 'sam@%'"))
+    assert after["status"] == "quarantined" and res["message"]["would_pass"] is False
+    assert after["updated"] == receipt["updated"]  # not a new problem for reports
     assert japp.db.scalar("SELECT count(*) FROM ingest_items") == 0
 
     cfg["senders"].append("sam@example.com")
@@ -431,3 +433,49 @@ def test_notifier_and_threaded_reply(japp):
     japp.server.add("r1", "1 skip", in_reply_to=[mid])
     process(japp)
     assert staging.view(japp, item["id"])["status"] == "rejected"
+
+
+def test_held_reason_is_rechecked_after_a_config_change(japp, cli):
+    """C1: allowing a sender updates the held message's reason, wherever it is now, without
+    releasing it, making it a new problem for reports, or downloading it on every run."""
+    s = japp.server
+    s.add("e1", "9780261102217", sender="sam@example.com")
+    process(japp)
+    before = dict(japp.db.one("SELECT * FROM feed_receipts"))
+    s.downloaded.clear()
+    assert process(japp)["feeds"][0]["rechecked"] == [] and s.downloaded == []
+
+    japp.config.data["feeds"]["mail"]["senders"].append("sam@example.com")
+    assert process(japp, dry_run=True)["feeds"][0]["rechecked"][0]["would_pass"] is True
+    assert dict(japp.db.one("SELECT * FROM feed_receipts")) == before  # dry run: nothing stored
+    (msg,) = process(japp)["feeds"][0]["rechecked"]
+    assert msg["would_pass"] is True and "can be released" in msg["reason"]
+    after = dict(japp.db.one("SELECT * FROM feed_receipts"))
+    assert after["status"] == "quarantined" and after["updated"] == before["updated"]
+    assert japp.db.scalar("SELECT count(*) FROM copies") == 0
+    (held,) = cli("context")[1]["held_mail"]["messages"]
+    assert held["would_pass"] is True and held["checked"]
+
+    s.downloaded.clear()
+    assert process(japp)["feeds"][0]["rechecked"] == [] and s.downloaded == []
+    assert release(japp, "e1@mail.example.com")["released"]
+
+
+def test_dismissed_mail_is_not_listed(japp, cli):
+    """C2: a dismissed message leaves context and reports; it can be listed again."""
+    japp.server.add("e1", "", sender="eve@example.com")
+    process(japp)
+    assert cli("context")[1]["held_mail"]["counts"] == {"quarantined": 1}
+    code, out = cli("feeds", "dismiss", "e1@mail.example.com")
+    assert code == 0 and out["dismissed"] is True
+    held = cli("context")[1]["held_mail"]
+    assert held == {"counts": {}, "messages": []}
+    assert "problem" not in reports.build(japp)["subject"]
+    assert process(japp)["feeds"][0]["rechecked"] == []
+
+    cli("feeds", "dismiss", "e1@mail.example.com", "--undo")
+    assert cli("context")[1]["held_mail"]["counts"] == {"quarantined": 1}
+    with pytest.raises(NotFound):
+        from bookshop_bandit_core.feeds import dismiss
+
+        dismiss(japp, "nope@mail.example.com")

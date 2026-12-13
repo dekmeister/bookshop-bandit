@@ -30,7 +30,13 @@ Interactive sessions: allow only the commands the skills need.
 ```
 
 `bookshop-bandit feeds release` is left out on purpose: a person should confirm each
-quarantined message before it is released.
+quarantined message before it is released. `feeds dismiss` is left out too; it only
+hides a message, and only when the user asks.
+
+`stage:*` includes `stage resolve` and `stage confirm`, which accept books. The skill
+runs them only with the user's answers (`stage confirm` after one yes to a list of
+titles). A session with no person to answer should not be able to run them: add
+both to `deny`.
 
 Headless agents (a non-interactive provider started by the timer) handle
 untrusted input with no person watching. Run them with the allow-list above,

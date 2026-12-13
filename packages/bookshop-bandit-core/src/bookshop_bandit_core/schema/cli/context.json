@@ -25,7 +25,11 @@
         "messages": {"type": "array", "items": {
           "type": "object",
           "required": ["feed", "message_id", "status", "sender", "subject", "received", "reason"],
-          "properties": {"status": {"enum": ["quarantined", "unrouted", "failed"]}}}}}},
+          "properties": {"status": {"enum": ["quarantined", "unrouted", "failed"]},
+                         "checked": {"type": ["string", "null"],
+                                     "description": "When the reason was last worked out."},
+                         "would_pass": {"type": "boolean",
+                                        "description": "Quarantined only: passes the checks with the current config, so it can be released (with the user's yes)."}}}}}},
     "audits_due": {"type": "array"}
   },
   "$defs": {

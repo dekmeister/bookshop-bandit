@@ -24,6 +24,7 @@
     "photo": {"type": ["object", "null"], "required": ["photo_id", "region", "crop", "overview"],
       "properties": {"photo_id": {"type": "string"}, "region": {"type": ["integer", "null"]},
                      "crop": {"type": ["string", "null"]}, "overview": {"type": ["string", "null"]}}},
+    "group": {"enum": ["exact", "choose", "check", "no_match", "unreadable", "pending", null]},
     "needs": {"type": "array", "items": {"type": "string"}},
     "needs_codes": {"type": "array",
       "items": {"enum": ["candidate", "lookup_failed", "location", "confirm_duplicate"]}}

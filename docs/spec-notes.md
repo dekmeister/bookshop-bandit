@@ -126,6 +126,32 @@ keeps the reasoning. Items marked **question** need an owner decision.
   always when a split region's barcode was copied to it (it belongs to one of
   the books at most).
 
+Decided 2026-12-13, after the first real shelf-photo run (185 items, none
+accepted, every one flagged):
+
+- **Lookups before the lock.** The run's submits held the write lock for minutes
+  while they looked books up, so `tasks next`, the GUI and the timer got exit 6.
+  A submit now does the lookups first and then stages everything in one short
+  transaction. Duplicate, author and location checks stay inside it, because
+  earlier items in a batch affect later ones. The alternative was to stage at
+  once and fill in lookups later, but that makes the skill collect the results in
+  a second step. The cache of lookups now survives a failed submit.
+- **Overlapping submits.** `submit` read the task's status before taking the lock,
+  so a retry of a submit that seemed to fail could apply the output twice. It now
+  checks again under the lock.
+- **Compact output.** A submit printed every item twice plus the task's own
+  output (about 300 KB for 80 items). The output is now counts, review groups and
+  one line per question, with `--full` for every item.
+- **Duplicate Open Library works.** Open Library often has several work records
+  for one book. Grouped only by work key, they tied on score and gave
+  `MULTIPLE_CANDIDATES` for about 70 of the run's items. Candidates are now
+  grouped by work key and by main title plus the first author's surname.
+- **Confirming clear matches.** Decided: one yes per group, after the person has
+  seen the titles (`stage confirm`). Auto-accepting exact title and author
+  matches was rejected because it breaks "title-only never auto-accepts" (SC-14).
+  Spine matches identify the work, not the edition. The owner accepts that books
+  confirmed this way usually have no edition or ISBN.
+
 ## M3: publish
 
 - **Nested snapshot.** Works carry their authors, editions, publishers and
@@ -170,6 +196,17 @@ keeps the reasoning. Items marked **question** need an owner decision.
   failed runs quarantine the message.
 - **Unrouted mail** (plus-address for another slug, or no route with
   `require_route = true`) is recorded, listed in reports and left in place.
+- **Held mail reasons are rechecked** (decided 2026-12-13). The reason was worked
+  out once, on arrival, so it was still wrong after the owner allowed the sender.
+  Once the feed's config changes, `feeds process` checks quarantined messages
+  again and stores the reason with `would_pass`. It never releases one. A fingerprint
+  of the config is stored with the checks, so mail is downloaded again only after a
+  change. The alternatives were a read-only `feeds release --check`, which costs a
+  call for each message, or only labelling the reason with its date.
+- **Held mail can be dismissed** (decided 2026-12-13). It used to be listed on
+  every run and in every report. `feeds dismiss` hides it from both, and the
+  message itself is not touched. There is no GUI control yet, because the GUI does
+  not list held mail.
 - **Sender verification (JMAP)**: DMARC `pass` in Authentication-Results, plus
   the sender allow-list and plus-address token when configured.
 - **Report cadence**: a report is sent only when something changed since the

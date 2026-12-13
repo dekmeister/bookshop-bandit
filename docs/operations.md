@@ -84,6 +84,11 @@ the sender to `senders`), then run `bookshop-bandit feeds release MESSAGE_ID` wi
 message again, processes it only if it now passes, and cannot skip the checks.
 If the sender has already sent the mail again, don't release the first one:
 both would be processed and the books added twice.
+After a change to the feed's config, the next `feeds process` checks quarantined
+messages again and updates their reasons; one that would now pass says so
+(`would_pass`). It is still released only by `feeds release`. To stop a held message
+being listed in `context` and reports, run `bookshop-bandit feeds dismiss MESSAGE_ID`
+(`--undo` lists it again).
 
 Message text is a convenience: ISBN lines, `@ Study/Case 2` to set the
 location, photos as attachments, anything else is read at the next session.
