@@ -37,6 +37,15 @@ class ShellPresenter:
         """Every few seconds: pick up changes made by an agent or the timer."""
         self._sync()
 
+    def reload(self) -> None:
+        """Redraw the screen in front, whether or not anything changed."""
+        screen = self.screens.get(self.current)
+        if screen and not screen.busy:
+            try:
+                screen.reload()
+            except (BookshopBanditError, sqlite3.Error) as e:
+                self.view.show_message(error_text(e), error=True)
+
     def _sync(self) -> None:
         if self.current is None:
             return

@@ -512,3 +512,95 @@ def test_gui_notifier_reports_are_listed_and_lead_to_review(app, gui):
 def test_no_reports_yet(gui):
     _, view = open_screen(gui, "notifications")
     assert view.shown["show_reports"] == ([], None) and view.shown["show_report"] == (None,)
+
+
+# -- several at once ---------------------------------------------------------------------
+def queued(app, review):
+    return {i["input"].get("title") or i["input"].get("isbn13"): i["id"] for i in review.items}
+
+
+def test_reject_several_asks_once(app, gui):
+    for t in ("Piranesi", "Cloud Atlas", "The Hobbit"):
+        ingest(app, title=t, location="Lounge")
+    review, view = open_screen(gui, "review")
+    ids = queued(app, review)
+    review.on_select(ids["Piranesi"], [ids["Piranesi"], ids["The Hobbit"]])
+    assert view.shown["show_item"][0].count == 2
+    assert view.shown["show_item"][0].heading == "2 books selected"
+    review.on_pick(1)  # single-book keys do nothing but say why
+    review.on_skip()
+    assert "2 books are selected" in view.last[0] and len(staging.list_items(app)) == 3
+    view.yes = False
+    review.on_reject()
+    assert len(staging.list_items(app)) == 3
+    view.yes = True
+    review.on_reject()
+    assert view.last == ("Rejected 2 books", False) and len(view.questions) == 2
+    assert [i["input"]["title"] for i in staging.list_items(app)] == ["Cloud Atlas"]
+
+
+def test_add_several_leaves_those_needing_an_answer(app, gui):
+    ingest(app, title="Piranesi", authors=["Susanna Clarke"], location="Lounge")
+    ingest(app, title="Cloud Atlas", authors=["David Mitchell"])  # nowhere to go
+    ingest(app, unreadable="glare", location="Lounge")  # nothing to pick
+    review, view = open_screen(gui, "review")
+    ids = [i["id"] for i in review.items]
+    review.on_select(ids[0], ids)
+    review.on_accept_all()
+    assert "Add 3 books" in view.questions[0]
+    text, error = view.last
+    assert error and text.startswith("Added 1 books; left 2")
+    assert "1 without a location" in text and "1 with no candidate" in text
+    assert len(staging.list_items(app)) == 2 and len(review.selected) == 2
+
+
+def test_location_applies_to_every_selected_item(app, gui):
+    ingest(app, isbn="9781526622426")
+    ingest(app, title="The Hobbit", location="Lounge")  # a title alone waits for a person
+    review, view = open_screen(gui, "review")
+    ids = [i["id"] for i in review.items]
+    review.on_select(ids[0], ids)
+    assert len(ids) == 2 and view.shown["show_locations"][1] is None  # they differ
+    review.on_location(loc(app, "Case 2"))
+    locations.add(app, "Attic/Cellar")  # a poll keeps the choice and the selection
+    gui.tick()
+    assert view.shown["show_locations"][1] == loc(app, "Case 2") and len(review.selected) == 2
+    review.on_accept_all()
+    assert len(locations.contents(app, "Case 2")["copies"]) == 2
+
+
+def test_context_is_the_items_outline_on_its_photo(app, gui, photo):
+    from bookshop_bandit_core import photos
+
+    review, view = open_screen(gui, "review")
+    context = view.shown["show_item"][0].context
+    shown = photos.show_photo(app, photo["id"])
+    region = next(r for r in shown["regions"] if r["index"] == photo["others"][0])
+    assert context.path == shown["path"]
+    assert context.quad == tuple((x, y) for x, y in region["quad"])
+
+
+def test_change_several_records_at_once(app, gui, stocked):
+    cat, view = open_screen(gui, "catalogue")
+    copies = [w["editions"][0]["copies"][0]["id"] for w in stocked.values()]
+    cat.on_select(copies[0], copies)
+    record = view.shown["show_record"][0]
+    assert record.heading == "3 copies selected" and not record.fields
+    assert record.location is None and record.locations  # they are in different places
+    cat.on_move(loc(app, "Case 2"))
+    assert view.last == ("Moved 3 to Attic/Study/Case 2", False)
+    cat.on_visibility("public")
+    assert view.shown["show_record"][0].visibility == "public"
+    cat.on_remove()
+    assert {catalogue.show(app, c)["status"] for c in copies} == {"removed"}
+
+
+def test_removing_several_is_all_or_nothing(app, gui, stocked):
+    cat, view = open_screen(gui, "catalogue")
+    piranesi, hobbit = stocked["Piranesi"], stocked["The Hobbit"]
+    copy_id = piranesi["editions"][0]["copies"][0]["id"]
+    cat.on_select(copy_id, [copy_id, hobbit["work_id"]])  # the work still has editions
+    record = view.shown["show_record"][0]
+    assert record.locations is None and not record.taggable and record.removable
+    cat.on_remove()
+    assert view.last[1] and catalogue.show(app, copy_id)["status"] != "removed"

@@ -643,11 +643,16 @@ quicker by eye. Guide: [gui.md](gui.md).
   against the real CLI.
 
 **Screens:**
-- **Review:** the spine crop beside ranked candidates. Keys: `1`–`5` pick, `e` edit
-  then add, `m` manual entry, `i` ISBN, `s` skip (leave staged), `r` reject (asks
-  for confirmation).
+- **Review:** the spine crop, its surroundings on the shelf photo and ranked
+  candidates. Keys: `1`–`5` pick, `e` edit then add, `m` manual entry, `i` ISBN,
+  `s` skip (leave staged), `r` reject (asks for confirmation). Several selected
+  items can be added as their first candidates, rejected or given a location.
+  `Delete` also rejects. On every screen `Ctrl+F` searches the catalogue and `F5`
+  redraws; on Catalogue `Ctrl+S` saves and `Delete` removes. Table columns sort by
+  clicking their headers.
 - **Photos:** regions overlaid on the photo.
-- **Catalogue:** edit, move, tag, remove, and merge authors and publishers.
+- **Catalogue:** edit, move, tag, remove, and merge authors and publishers. Move,
+  tag, visibility and remove also apply to several records at once, all or nothing.
 - **Locations:** drag copies between locations.
 - **Publish preview:** never pushes.
 - **Notifications:** reports.

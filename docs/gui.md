@@ -15,7 +15,7 @@ log with source `gui`.
 
 | Screen | What it does | Same as |
 | --- | --- | --- |
-| Review | Spine crop beside ranked candidates | `stage list`, `stage resolve`, `stage reject`, `stage retry` |
+| Review | Spine crop, its place on the shelf photo, and ranked candidates | `stage list`, `stage resolve`, `stage reject`, `stage retry` |
 | Photos | Shelf photo with numbered regions; click one to open its question or copy | `photos list`, `photos show` |
 | Catalogue | Browse, edit, move, tag and remove; merge authors and publishers | `search`, `show`, `edit`, `move`, `tag`, `untag`, `set-visibility`, `remove`, `authors merge`, `publishers merge` |
 | Locations | Drag copies onto a location; add, rename, alias | `locations …`, `move` |
@@ -30,7 +30,35 @@ log with source `gui`.
 | `m` | Enter the book by hand |
 | `i` | Look up an ISBN |
 | `s` | Skip: leave it staged and go to the next |
-| `r` | Reject (asks first; `y` confirms) |
+| `r` or `Delete` | Reject (asks first; `y` confirms) |
+
+Below the crop, Review shows the book's surroundings on the shelf photo, with its
+edges outlined.
+
+## Other keys
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+F` | Search the catalogue, from any screen |
+| `Ctrl+S` | Save the changes to the record on the Catalogue screen |
+| `Delete` | On the Catalogue list, remove what is selected (asks first) |
+| `F5` | Redraw the current screen |
+
+Click a column header on the Catalogue list or the Locations copy table to sort by
+it; click again to reverse.
+
+## Selecting several
+
+The Review and Catalogue lists and the Locations copy table take Ctrl-click,
+Shift-click and Ctrl+A.
+
+- **Review:** *Add top matches* adds each selected book as its first candidate.
+  One with no candidate, no location or a possible duplicate stays in the queue.
+  `r` rejects them all. "Goes to" sets the location for every selected book.
+  Both ask first.
+- **Catalogue:** change visibility or remove; tag records of one kind; move
+  copies. A change applies to all of them or, if any fails, to none. Ctrl+A
+  selects the rows on show, not those inside closed branches.
 
 ## Alongside agents and the timer
 

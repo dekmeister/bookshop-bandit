@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from bookshop_bandit_core import catalogue, locations, tags
+from bookshop_bandit_core.app import App
 from bookshop_bandit_core.errors import NotFound
 
 from .base import Presenter, ScreenView, action, field_label, navigation
@@ -46,10 +47,19 @@ class Record:
     removable: bool
     location: str | None = None  # id, for copies
     locations: list[tuple[str, str]] | None = None  # (id, path), for copies
+    ids: list[str] = field(default_factory=list)  # what changes apply to
 
 
 class CatalogueView(ScreenView, Protocol):
-    def show_list(self, kind: str, query: str, nodes: list[Node], selected: str | None) -> None: ...
+    def show_list(
+        self,
+        kind: str,
+        query: str,
+        nodes: list[Node],
+        current: str | None,
+        *,
+        selected: list[str] = (),
+    ) -> None: ...
 
     def show_record(self, record: Record | None, *, fresh: bool = False) -> None:
         """Redraw the form. Unless ``fresh``, the record already shown keeps what the user
@@ -73,6 +83,14 @@ def _form_text(name: str, value: Any) -> str:
     """As a form can hold it, so that showing a record never looks like editing it."""
     text = "" if value is None else str(value)
     return text.strip() if name in LONG_FIELDS else " ".join(text.split())
+
+
+PLURALS = {"copy": "copies", "series": "series"}
+REMOVAL_ORDER = {"copy": 0, "edition": 1, "work": 2}  # children before what holds them
+
+
+def _count(number: int, entity: str) -> str:
+    return f"{number} {PLURALS.get(entity, entity + 's')}"
 
 
 def _join(*parts: Any) -> str:
@@ -103,12 +121,15 @@ class CataloguePresenter(Presenter):
         super().__init__(*args)
         self.kind = "work"
         self.query = ""
-        self.selected: str | None = None
+        self.selected: str | None = None  # the row with the focus
+        self.marked: list[str] = []  # every highlighted row
         self.record: Record | None = None
 
     # -- drawing -------------------------------------------------------------------------
     def refresh(self) -> None:
-        self.view.show_list(self.kind, self.query, self._nodes(), self.selected)
+        self.view.show_list(
+            self.kind, self.query, self._nodes(), self.selected, selected=list(self.marked)
+        )
         self._show_record()
 
     def _nodes(self) -> list[Node]:
@@ -127,12 +148,40 @@ class CataloguePresenter(Presenter):
 
     def _show_record(self, *, fresh: bool = False) -> None:
         self.record = None
-        if self.selected:
+        found = []
+        for entity_id in self.marked:
             try:
-                self.record = self._record(self.selected)
+                found.append(self._record(entity_id))
             except NotFound:  # removed or merged, here or by another process
-                self.selected = None
+                pass
+        self.marked = [r.id for r in found]
+        if self.selected not in self.marked and len(found) < 2:
+            self.selected = self.marked[0] if found else None
+        if found:
+            self.record = found[0] if len(found) == 1 else self._selection(found)
         self.view.show_record(self.record, fresh=fresh)
+
+    def _selection(self, records: list[Record]) -> Record:
+        """Several records as one: what can be changed about all of them together."""
+        kinds = {r.entity for r in records}
+        entity = kinds.pop() if len(kinds) == 1 else "record"
+        same_kind = entity != "record"
+        visibility = {r.visibility for r in records}
+        places = {r.location for r in records}
+        return Record(
+            id="+".join(sorted(r.id for r in records)),
+            entity=entity,
+            heading=f"{_count(len(records), entity)} selected",
+            fields=[],
+            visibility=visibility.pop() if len(visibility) == 1 else "",
+            tags=sorted({t for r in records for t in r.tags}) if same_kind else [],
+            tag_choices=records[0].tag_choices if same_kind else [],
+            taggable=same_kind and records[0].taggable,
+            removable=all(r.removable for r in records),
+            location=places.pop() if len(places) == 1 else None,
+            locations=records[0].locations if entity == "copy" else None,
+            ids=[r.id for r in records],
+        )
 
     def _record(self, entity_id: str) -> Record:
         r = catalogue.show(self.app, entity_id)
@@ -171,13 +220,14 @@ class CataloguePresenter(Presenter):
             removable=taggable,
             location=r.get("location_id") if is_copy else None,
             locations=places,
+            ids=[entity_id],
         )
 
     # -- navigation ------------------------------------------------------------------------
     @navigation
     def on_kind(self, kind: str) -> None:
         if kind != self.kind and self._may_leave():
-            self.kind, self.query, self.selected = kind, "", None
+            self.kind, self.query, self.selected, self.marked = kind, "", None, []
             self._show_record()
         self.refresh()
 
@@ -187,11 +237,16 @@ class CataloguePresenter(Presenter):
         self.refresh()
 
     @navigation
-    def on_select(self, entity_id: str) -> None:
-        if entity_id == self.selected:
+    def on_select(self, entity_id: str, selected: list[str] | None = None) -> None:
+        """``entity_id`` has the focus; ``selected`` is everything highlighted."""
+        marked = list(selected or [entity_id])
+        if len(marked) == 1:
+            entity_id = marked[0]
+        if set(marked) == set(self.marked):
+            self.selected = entity_id
             return
         if self._may_leave():
-            self.selected = entity_id
+            self.selected, self.marked = entity_id, marked
             self._show_record()
         else:
             self.refresh()  # puts the highlight back on the record being edited
@@ -204,7 +259,7 @@ class CataloguePresenter(Presenter):
         r = catalogue.show(self.app, entity_id)
         self.kind = "work"
         self.query = r["work"]["title"] if "work" in r else r["title"]
-        self.selected = entity_id
+        self.selected, self.marked = entity_id, [entity_id]
         self._show_record()
         self.refresh()
 
@@ -234,54 +289,89 @@ class CataloguePresenter(Presenter):
     @action("move", "--location")
     def on_move(self, location_id: str) -> None:
         record = self.record
-        if record and record.entity == "copy" and location_id != record.location:
-            self._run(
-                lambda app: catalogue.move(app, record.id, location_id),
-                lambda res: self.view.show_message(f"Moved to {res['location']}"),
+        if record and record.locations is not None and location_id != record.location:
+            many = len(record.ids) > 1
+            self._change(
+                record.ids,
+                lambda app, i: catalogue.move(app, i, location_id),
+                lambda res: (
+                    f"Moved {len(res)} to {res[0]['location']}"
+                    if many
+                    else f"Moved to {res[0]['location']}"
+                ),
             )
 
     @action("remove")
     def on_remove(self) -> None:
         record = self.record
-        if not record:
+        if not record or not record.removable:
             return
-        question = (
-            f"Mark this copy of “{record.heading}” as removed?"
-            if record.entity == "copy"
-            else f"Delete this {record.entity} of “{record.heading}” from the catalogue?"
-        )
-        if self.view.confirm(question):
-            self._run(
-                lambda app: catalogue.remove(app, record.id),
-                lambda _res: self.view.show_message(f"Removed the {record.entity}"),
+        ids = record.ids
+        if len(ids) > 1:
+            question = (
+                f"Remove the {_count(len(ids), record.entity)} selected? Copies are marked"
+                " removed; editions and works are deleted."
             )
+            done = f"Removed {_count(len(ids), record.entity)}"
+        else:
+            question = (
+                f"Mark this copy of “{record.heading}” as removed?"
+                if record.entity == "copy"
+                else f"Delete this {record.entity} of “{record.heading}” from the catalogue?"
+            )
+            done = f"Removed the {record.entity}"
+        if self.view.confirm(question):
+            order = sorted(ids, key=lambda i: REMOVAL_ORDER[catalogue.show(self.app, i)["entity"]])
+            self._change(order, catalogue.remove, lambda _res: done)
 
     @action("set-visibility")
     def on_visibility(self, visibility: str) -> None:
         record = self.record
         if record and visibility != record.visibility:
-            self._run(
-                lambda app: catalogue.set_visibility(app, record.id, visibility),
-                lambda _res: self.view.show_message(f"Visibility is now {visibility}"),
+            self._change(
+                record.ids,
+                lambda app, i: catalogue.set_visibility(app, i, visibility),
+                lambda _res: f"Visibility is now {visibility}",
             )
 
     @action("tag")
     def on_tag(self, spec: str) -> None:
-        record = self.record
-        if record and spec.strip():
-            self._run(
-                lambda app: tags.tag(app, record.id, spec.strip()),
-                lambda res: self.view.show_message(f"Tagged the {res['entity']} {spec.strip()}"),
+        record, spec = self.record, spec.strip()
+        if record and spec:
+            what = (
+                _count(len(record.ids), record.entity)
+                if len(record.ids) > 1
+                else f"the {record.entity}"
+            )
+            self._change(
+                record.ids,
+                lambda app, i: tags.tag(app, i, spec),
+                lambda _res: f"Tagged {what} {spec}",
             )
 
     @action("untag")
     def on_untag(self, spec: str) -> None:
         record = self.record
         if record:
-            self._run(
-                lambda app: tags.untag(app, record.id, spec),
-                lambda _res: self.view.show_message(f"Removed tag {spec}"),
+            self._change(
+                record.ids,
+                lambda app, i: tags.untag(app, i, spec),
+                lambda _res: f"Removed tag {spec}",
             )
+
+    def _change(
+        self,
+        ids: list[str],
+        change: Callable[[App, str], Any],
+        message: Callable[[list[Any]], str],
+    ) -> None:
+        """Change every record in one write: all of them, or none."""
+
+        def command(app: App) -> list[Any]:
+            with app.write():
+                return [change(app, i) for i in ids]
+
+        self._run(command, lambda res: self.view.show_message(message(res)))
 
     @action("authors merge")
     def on_merge_authors(self, ids: list[str]) -> None:
@@ -304,5 +394,5 @@ class CataloguePresenter(Presenter):
         def merged(_res: Any) -> None:
             self.view.show_message(f"Merged {names[1 - keep]} into {names[keep]}")
 
-        self.selected = kept
+        self.selected, self.marked = kept, [kept]
         self._run(lambda app: catalogue.merge_entities(app, entity, kept, dropped), merged)

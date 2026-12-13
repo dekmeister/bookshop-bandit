@@ -18,7 +18,16 @@ from PySide6.QtWidgets import (
 )
 
 from ..presenters.locations import CopyRow
-from .widgets import ID, Screen, selected_ids
+from .widgets import (
+    ID,
+    Screen,
+    SortableItem,
+    filling,
+    keep_scroll,
+    make_sortable,
+    selected_ids,
+    walk,
+)
 
 MIME = "application/x-bookshop-bandit-copies"
 
@@ -28,6 +37,7 @@ class CopyTable(QTreeWidget):
         super().__init__()
         self.setHeaderLabels(["Title", "Author", "Edition", "Location", "Status"])
         self.setRootIsDecorated(False)
+        make_sortable(self)
         self.setAlternatingRowColors(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
@@ -75,6 +85,7 @@ class LocationTree(QTreeWidget):
 class LocationsScreen(Screen):
     def __init__(self, *args):
         super().__init__(*args)
+        self._shown_place: str | None = None  # the location whose copies are listed
         queued = Qt.ConnectionType.QueuedConnection
         self.tree = LocationTree()
         self.tree.itemSelectionChanged.connect(self._selected, queued)
@@ -142,7 +153,8 @@ class LocationsScreen(Screen):
             if node["id"] == selected:
                 self.tree.setCurrentItem(item)
 
-        with QSignalBlocker(self.tree):
+        closed = {i.data(0, ID) for i in walk(self.tree) if i.childCount() and not i.isExpanded()}
+        with QSignalBlocker(self.tree), keep_scroll(self.tree):
             self.tree.clear()
             for node in nodes:
                 add(self.tree, node)
@@ -150,14 +162,29 @@ class LocationsScreen(Screen):
             if selected is None:
                 self.tree.setCurrentItem(unplaced)
             self.tree.expandAll()
+            for item in walk(self.tree):
+                if item.data(0, ID) in closed:
+                    item.setExpanded(False)
 
     def show_copies(self, heading: str, rows: list[CopyRow]) -> None:
         self.heading.setText(heading)
-        self.copies.clear()
-        for r in rows:
-            item = QTreeWidgetItem(
-                self.copies, [r.title, r.author, r.edition, r.location, r.status]
-            )
-            item.setData(0, ID, r.id)
+        place = heading.rsplit(" · ", 1)[0]
+        if place == self._shown_place:  # redrawn: keep the selection and the scroll
+            marked = set(selected_ids(self.copies))
+            with keep_scroll(self.copies):
+                self._fill_copies(rows, marked)
+            return
+        self._shown_place = place
+        self._fill_copies(rows, set())
         for column in range(self.copies.columnCount()):
             self.copies.resizeColumnToContents(column)
+
+    def _fill_copies(self, rows: list[CopyRow], marked: set[str]) -> None:
+        with filling(self.copies):
+            self.copies.clear()
+            for r in rows:
+                item = SortableItem(
+                    self.copies, [r.title, r.author, r.edition, r.location, r.status]
+                )
+                item.setData(0, ID, r.id)
+                item.setSelected(r.id in marked)

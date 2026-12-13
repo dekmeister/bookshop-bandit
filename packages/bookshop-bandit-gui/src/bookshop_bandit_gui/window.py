@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QMainWindow, QTabWidget
 
 from bookshop_bandit_core.app import App
@@ -33,12 +33,19 @@ class MainWindow(QMainWindow):
         self.resize(1200, 800)
         self.tabs.currentChanged.connect(lambda i: self.shell.activate(self._names[i]))
         self.shell.activate(self._names[0])
+        QShortcut(QKeySequence("Ctrl+F"), self).activated.connect(self._find)
+        QShortcut(QKeySequence("F5"), self).activated.connect(self.shell.reload)
         self.timer = QTimer(self, interval=POLL_MS)
         self.timer.timeout.connect(self.shell.tick)
         self.timer.start()
 
     def show_screen(self, name: str) -> None:
         self.tabs.setCurrentIndex(self._names.index(name))
+
+    def _find(self) -> None:
+        """Only the catalogue is searchable, so Ctrl+F goes there from any screen."""
+        self.show_screen("catalogue")
+        self.tabs.currentWidget().focus_search()
 
     def show_message(self, text: str, *, error: bool = False) -> None:
         self._status(text, error)

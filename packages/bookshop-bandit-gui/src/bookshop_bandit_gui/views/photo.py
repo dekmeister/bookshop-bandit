@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPixmap, QPolygonF, QTransform
 from PySide6.QtWidgets import (
     QApplication,
@@ -46,9 +46,14 @@ class PhotoCanvas(QGraphicsView):
         self._pressed = None
         self._fitted = True
         self._shapes: list[QGraphicsPolygonItem] = []
+        # a click waits to see whether it is the first half of a double-click
+        self._clicked = 0
+        self._click = QTimer(self, singleShot=True, interval=QApplication.doubleClickInterval())
+        self._click.timeout.connect(lambda: self.region_clicked.emit(self._clicked))
 
     def show_page(self, page: PhotoPage | None) -> None:
         if page is None or page.id != self._photo_id:
+            self._click.stop()
             self.scene().clear()
             self._shapes = []
             self._photo_id = page.id if page else None
@@ -108,6 +113,7 @@ class PhotoCanvas(QGraphicsView):
         self.scale(factor, factor)
 
     def mouseDoubleClickEvent(self, event) -> None:
+        self._click.stop()
         self.fit()
 
     def mousePressEvent(self, event) -> None:
@@ -127,7 +133,8 @@ class PhotoCanvas(QGraphicsView):
             while item.parentItem():  # a number belongs to its outline
                 item = item.parentItem()
             if item.data(0) is not None:
-                self.region_clicked.emit(item.data(0))
+                self._clicked = item.data(0)
+                self._click.start()
                 return
 
 

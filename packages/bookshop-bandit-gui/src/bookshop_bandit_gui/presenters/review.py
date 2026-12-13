@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from bookshop_bandit_core import locations, staging
+from bookshop_bandit_core import locations, photos, staging
 from bookshop_bandit_core.app import App
-from bookshop_bandit_core.errors import UsageError
+from bookshop_bandit_core.errors import NotFound, UsageError
 
 from .base import Presenter, ScreenView, action, navigation
 
@@ -22,12 +23,27 @@ NEEDS = {
     "location": "Choose a location first.",
 }
 
+# Why a book was left in the queue when several were added at once
+HELD = {
+    "candidate": "with no candidate",
+    "lookup_failed": "not looked up (network?)",
+    "location": "without a location",
+    "confirm_duplicate": "possibly already held",
+    "changed": "with new candidates to check",
+}
+
 
 @dataclass
 class QueueRow:
     id: str
     title: str
     detail: str
+
+
+@dataclass
+class Context:
+    path: str  # the whole photo
+    quad: tuple[tuple[float, float], ...]  # the item's edges, in photo pixels
 
 
 @dataclass
@@ -40,6 +56,8 @@ class ItemView:
     crop: str | None = None
     overview: str | None = None
     can_retry: bool = False
+    context: Context | None = None
+    count: int = 1  # more than one: several are selected and only the number is shown
 
 
 @dataclass
@@ -49,7 +67,9 @@ class CandidateRow:
 
 
 class ReviewView(ScreenView, Protocol):
-    def show_queue(self, rows: list[QueueRow], selected: str | None) -> None: ...
+    def show_queue(
+        self, rows: list[QueueRow], current: str | None, *, selected: list[str] = ()
+    ) -> None: ...
 
     def show_item(self, item: ItemView | None) -> None: ...
 
@@ -80,18 +100,36 @@ def _candidate_text(c: dict[str, Any]) -> str:
 
 
 class ReviewPresenter(Presenter):
-    reads = ("stage list", "locations list")
+    reads = ("stage list", "locations list", "photos show")
 
     def __init__(self, *args: Any):
         super().__init__(*args)
         self.items: list[dict[str, Any]] = []
         self.index = 0
-        self.location_id: str | None = None
-        self._location_for: str | None = None  # the item location_id was set for
+        self.selected: set[str] = set()
+        self.chosen: dict[str, str] = {}  # item id -> location chosen for it
 
     @property
     def current(self) -> dict[str, Any] | None:
         return self.items[self.index] if self.items else None
+
+    @property
+    def selection(self) -> list[dict[str, Any]]:
+        """What the next decision applies to, in queue order."""
+        if len(self.selected) > 1:
+            return [i for i in self.items if i["id"] in self.selected]
+        return [self.current] if self.current else []
+
+    @property
+    def location_id(self) -> str | None:
+        return self._location_of(self.current) if self.current else None
+
+    def _location_of(self, item: dict[str, Any]) -> str | None:
+        if item["id"] in self.chosen:
+            return self.chosen[item["id"]]
+        return next(
+            (x["id"] for x in locations.flat(self.app) if x["path"] == item["location"]), None
+        )
 
     # -- drawing -------------------------------------------------------------------------
     def refresh(self) -> None:
@@ -102,24 +140,37 @@ class ReviewPresenter(Presenter):
             self.index = ids.index(keep)
         else:  # it was resolved: the next item has moved up into its place
             self.index = min(self.index, max(len(ids) - 1, 0))
+        live = self.selected & set(ids)
+        if len(live) == 1 and len(self.selected) > 1:  # the one left over from several
+            self.index = ids.index(next(iter(live)))
+        self.selected = live
         self._show()
 
     def _show(self) -> None:
         item = self.current
+        if len(self.selected) <= 1:
+            self.selected = {item["id"]} if item else set()
         self.view.show_queue(
             [QueueRow(i["id"], _read_title(i), ", ".join(i["flags"])) for i in self.items],
             item["id"] if item else None,
+            selected=[i["id"] for i in self.selection],
         )
         places = [(x["id"], x["path"]) for x in locations.flat(self.app)]
         if item is None:
-            self.location_id = self._location_for = None
             self.view.show_item(None)
             self.view.show_candidates([])
             self.view.show_locations(places, None)
             return
-        if self._location_for != item["id"]:
-            self._location_for = item["id"]
-            self.location_id = next((i for i, p in places if p == item["location"]), None)
+        chosen = {self._location_of(i) for i in self.selection}
+        where = chosen.pop() if len(chosen) == 1 else None
+        if len(self.selected) > 1:
+            count = len(self.selected)
+            self.view.show_item(
+                ItemView(item["id"], "", f"{count} books selected", [], count=count)
+            )
+            self.view.show_candidates([])
+            self.view.show_locations(places, where)
+            return
         given, photo = item["input"], item["photo"] or {}
         read = [", ".join(given.get("authors", [])), given.get("series"), given.get("notes")]
         notes = [x for x in read if x]
@@ -135,19 +186,35 @@ class ReviewPresenter(Presenter):
                 crop=photo.get("crop"),
                 overview=photo.get("overview"),
                 can_retry=item["state"] == "pending",
+                context=self._context(photo),
             )
         )
         self.view.show_candidates(
             [CandidateRow(c["number"], _candidate_text(c)) for c in item["candidates"]]
         )
-        self.view.show_locations(places, self.location_id)
+        self.view.show_locations(places, where)
+
+    def _context(self, photo: dict[str, Any]) -> Context | None:
+        """Where on its shelf photo the item is."""
+        if photo.get("region") is None:
+            return None
+        try:
+            shown = photos.show_photo(self.app, photo["photo_id"])
+        except NotFound:
+            return None
+        for r in shown["regions"]:
+            if r["index"] == photo["region"]:
+                return Context(shown["path"], tuple((x, y) for x, y in r["quad"]))
+        return None
 
     # -- navigation ------------------------------------------------------------------------
     @navigation
-    def on_select(self, item_id: str) -> None:
+    def on_select(self, item_id: str, selected: list[str] | None = None) -> None:
+        """``item_id`` has the focus; ``selected`` is everything highlighted."""
         for n, item in enumerate(self.items):
             if item["id"] == item_id:
                 self.index = n
+                self.selected = set(selected or [item_id])
                 self._show()
                 return
         self.view.show_message("That item is no longer waiting for review.")
@@ -155,17 +222,24 @@ class ReviewPresenter(Presenter):
     @navigation
     def on_skip(self) -> None:
         """Leave the item staged and move on."""
-        if self.items:
+        if self.items and self._one():
             self.index = (self.index + 1) % len(self.items)
+            self.selected = set()
             self._show()
 
     @navigation
     def on_location(self, location_id: str | None) -> None:
-        """Where the book will go when the item is resolved."""
-        self.location_id = location_id
+        """Where the selected books will go when they are resolved."""
+        for item in self.selection:
+            if location_id:
+                self.chosen[item["id"]] = location_id
+            else:
+                self.chosen.pop(item["id"], None)
 
     @navigation
     def on_open_photo(self) -> None:
+        if not self._one():
+            return
         if self.current and self.current["photo"]:
             self.shell.open_photo(self.current["photo"]["photo_id"])
         else:
@@ -174,12 +248,14 @@ class ReviewPresenter(Presenter):
     # -- decisions ---------------------------------------------------------------------------
     @action("stage resolve", "--pick", "--location", "--confirm-duplicate")
     def on_pick(self, number: int) -> None:
-        if self._candidate(number):
+        if self._one() and self._candidate(number):
             self._resolve(pick=number)
 
     @action("stage resolve", "--pick", "--set")
     def on_edit(self, number: int = 1) -> None:
         """Accept a candidate with corrections; with no candidates, enter the book by hand."""
+        if not self._one():
+            return
         item = self.current
         if item and not item["candidates"]:
             self.on_manual()
@@ -196,7 +272,7 @@ class ReviewPresenter(Presenter):
     @action("stage resolve", "--manual", "--set")
     def on_manual(self) -> None:
         item = self.current
-        if not item:
+        if not item or not self._one():
             return
         given = item["input"]
         before = {f: str(given.get(f) or "") for f in MANUAL_FIELDS}
@@ -209,7 +285,7 @@ class ReviewPresenter(Presenter):
     @action("stage resolve", "--isbn")
     def on_isbn(self) -> None:
         item = self.current
-        if not item:
+        if not item or not self._one():
             return
         given = self.view.edit_form("Look up an ISBN", {"isbn": item["input"].get("isbn13", "")})
         if given and given["isbn"]:
@@ -217,6 +293,9 @@ class ReviewPresenter(Presenter):
 
     @action("stage reject")
     def on_reject(self) -> None:
+        if len(self.selected) > 1:
+            self._reject_all([i["id"] for i in self.selection])
+            return
         item = self.current
         if item and self.view.confirm(f"Reject “{_read_title(item)}”? It will not be catalogued."):
             self._run(
@@ -224,12 +303,72 @@ class ReviewPresenter(Presenter):
                 lambda _res: self.view.show_message(f"Rejected {_read_title(item)}"),
             )
 
+    def _reject_all(self, ids: list[str]) -> None:
+        if not self.view.confirm(f"Reject {len(ids)} books? They will not be catalogued."):
+            return
+
+        def command(app: App) -> int:
+            with app.write():
+                waiting = [i for i in ids if staging.view(app, i)["status"] == "staged"]
+                for item_id in waiting:
+                    staging.reject_item(app, item_id)
+            return len(waiting)
+
+        self._run(command, lambda count: self.view.show_message(f"Rejected {count} books"))
+
+    @action("stage resolve", "--pick", "--location")
+    def on_accept_all(self) -> None:
+        """Add every selected book as its first candidate; any that needs an answer stays."""
+        batch = [(i, self._location_of(i)) for i in self.selection]
+        if len(batch) < 2:
+            return
+        if not self.view.confirm(f"Add {len(batch)} books, each as its first candidate?"):
+            return
+
+        def command(app: App) -> tuple[int, Counter]:
+            added, held = 0, Counter()
+            for item, place in batch:
+                try:
+                    now = staging.view(app, item["id"])
+                    if now["status"] != "staged":
+                        continue  # settled elsewhere
+                    if now["candidates"] != item["candidates"]:
+                        held["changed"] += 1
+                    elif not item["candidates"]:
+                        held["candidate"] += 1
+                    else:
+                        res = staging.resolve(app, item["id"], pick=1, location=place)
+                        if res["status"] == "accepted":
+                            added += 1
+                        else:
+                            held[res["needs_codes"][0]] += 1
+                except (NotFound, UsageError) as e:
+                    held[e.message] += 1
+            return added, held
+
+        def done(result: tuple[int, Counter]) -> None:
+            added, held = result
+            text = f"Added {added} books"
+            if held:
+                why = ", ".join(f"{n} {HELD.get(code, f'({code})')}" for code, n in held.items())
+                text += f"; left {sum(held.values())}: {why}"
+            self.view.show_message(text, error=bool(held))
+
+        self._run(command, done)
+
     @action("stage retry")
     def on_retry(self) -> None:
         self._run(
             staging.retry_pending,
             lambda res: self.view.show_message(f"Looked up {len(res)} waiting items"),
         )
+
+    def _one(self) -> bool:
+        """Most decisions are about one book."""
+        if len(self.selected) <= 1:
+            return True
+        self.view.show_message(f"{len(self.selected)} books are selected; select one to do that.")
+        return False
 
     def _candidate(self, number: int) -> dict[str, Any] | None:
         if not self.current:
@@ -242,8 +381,7 @@ class ReviewPresenter(Presenter):
 
     def _resolve(self, item: dict[str, Any] | None = None, **answer: Any) -> None:
         item = item or self.current
-        if item["id"] == self._location_for:
-            answer.setdefault("location", self.location_id)
+        answer.setdefault("location", self._location_of(item))
 
         def command(app: App) -> dict[str, Any]:
             # A number means the candidate that was on screen, not whatever holds that place now

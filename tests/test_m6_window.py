@@ -12,7 +12,7 @@ import pytest
 os.environ["QT_QPA_PLATFORM"] = os.environ.get("BOOKSHOP_BANDIT_TEST_QPA", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtCore import QEventLoop, QMimeData, QPointF, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -240,3 +240,167 @@ def test_main_without_an_instance(tmp_path, capsys):
 
     assert main(["--instance", str(tmp_path / "none")]) == 4
     assert "no instance" in capsys.readouterr().err
+
+
+def click(widget, row: int, modifier=Qt.KeyboardModifier.NoModifier) -> None:
+    where = widget.visualItemRect(widget.item(row)).center()
+    QTest.mouseClick(widget.viewport(), Qt.MouseButton.LeftButton, modifier, where)
+    spin(20)
+
+
+def test_ctrl_shift_and_select_all_in_the_queue(app, window):
+    for n in range(5):
+        staging.ingest(app, IngestInput(title=f"Unknown {n}", location="Lounge"))
+    window.shell.tick()
+    review = view(window, "review")
+    presenter = window.shell.screens["review"]
+    click(review.queue, 1)
+    click(review.queue, 3, Qt.KeyboardModifier.ShiftModifier)
+    assert len(presenter.selected) == 3 and review.heading.text() == "3 books selected"
+    click(review.queue, 2, Qt.KeyboardModifier.ControlModifier)
+    assert len(presenter.selected) == 2
+    QTest.keyClick(review.queue, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    spin(20)
+    assert len(presenter.selected) == 5 and review.buttons["pick"].text().startswith("Add top")
+    locations.add(app, "Office")
+    window.shell.tick()
+    assert len(review.queue.selectedItems()) == 5
+    click(review.queue, 0)
+    assert len(presenter.selected) == 1 and review.heading.text() == "Unknown 0"
+
+
+def test_selecting_does_not_move_the_queue(app, window):
+    for n in range(60):
+        staging.ingest(app, IngestInput(title=f"Unknown {n:02}", location="Lounge"))
+    window.shell.tick()
+    review = view(window, "review")
+    bar = review.queue.verticalScrollBar()
+    bar.setValue(20)
+    click(review.queue, 22)
+    assert bar.value() == 20 and review.heading.text() == "Unknown 22"
+    staging.ingest(app, IngestInput(title="Unknown 99", location="Lounge"))
+    window.shell.tick()  # a redraw with new rows stays put too
+    assert bar.value() == 20 and review.queue.count() == 61
+
+
+def test_a_poll_keeps_the_highlighted_candidate(app, window):
+    staging.ingest(app, IngestInput(title="Dune", location="Lounge"))
+    staging.ingest(app, IngestInput(title="Piranesi", location="Lounge"))
+    window.shell.tick()
+    review = view(window, "review")
+    review.candidates.addItems(["one", "two"])  # stand for further candidates
+    review.candidates.setCurrentRow(review.candidates.count() - 1)
+    chosen = review.candidates.currentRow()
+    locations.add(app, "Office")
+    window.shell.tick()
+    assert chosen > 0 and review.candidates.currentRow() == chosen
+
+
+def test_double_click_on_a_region_zooms_to_fit(app, window, tmp_path):
+    import cv2
+
+    from bookshop_bandit_core.vision.pipeline import prep
+    from bookshop_bandit_core.vision.synthetic import make_shelf
+
+    img, _ = make_shelf(seed=1)
+    cv2.imwrite(str(tmp_path / "s.jpg"), img)
+    res = prep(app, tmp_path / "s.jpg", location="Lounge", use_ocr=False)
+    staging.add_batch(
+        app, {"photo_id": res["photo_id"], "regions": [{"index": 5, "title": "Cloud Atlas"}]}
+    )
+    photo = view(window, "photo")
+    canvas = photo.canvas
+    shape = next(s for s in canvas._shapes if s.data(0) == 5)
+    point = canvas.mapFromScene(shape.polygon().boundingRect().center())
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseDClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    spin(QApplication.doubleClickInterval() + 100)
+    assert window.shell.current == "photo"
+
+
+def test_half_typed_tag_and_several_records(app, stocked, window):
+    cat = view(window, "catalogue")
+    window.shell.open_record(stocked["Piranesi"]["work_id"])
+    cat.tag.setEditText("shelf:fa")
+    locations.add(app, "Office")
+    window.shell.tick()
+    assert cat.tag.currentText() == "shelf:fa"
+    window.shell.screens["catalogue"].on_search("")
+    QTest.keyClick(cat.list, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    wait_for(lambda: cat.heading.text() == "2 works selected")
+    assert not cat.save.isVisible() and cat.remove.isVisible()
+
+
+def test_find_save_delete_and_refresh_keys(app, stocked, window, monkeypatch):
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    screen = view(window, "locations")
+    QTest.keyClick(screen.tree, Qt.Key.Key_F, ctrl)
+    assert window.shell.current == "catalogue"
+    cat = view(window, "catalogue")
+    assert cat.search.hasFocus()
+    window.shell.open_record(stocked["Piranesi"]["work_id"])
+    cat.edits["subtitle"].setText("by keyboard")
+    cat.edits["subtitle"].setFocus()
+    QTest.keyClick(cat.edits["subtitle"], Qt.Key.Key_S, ctrl)
+    wait_for(lambda: message(window) == "Saved: Subtitle")
+    asked = []
+    monkeypatch.setattr(type(cat), "confirm", lambda self, q: asked.append(q) or False)
+    QTest.keyClick(cat.edits["subtitle"], Qt.Key.Key_Delete)  # edits the text only
+    assert not asked
+    cat.list.setFocus()
+    QTest.keyClick(cat.list, Qt.Key.Key_Delete)
+    assert len(asked) == 1
+
+    cat.search.clear()
+    redrawn = []
+    monkeypatch.setattr(window.shell.screens["catalogue"], "refresh", lambda: redrawn.append(1))
+    QTest.keyClick(cat.list, Qt.Key.Key_F5)
+    assert redrawn == [1]
+
+
+def test_delete_rejects_in_review(app, window, monkeypatch):
+    staging.ingest(app, IngestInput(title="Piranesi", location="Lounge"))
+    window.shell.tick()
+    review = view(window, "review")
+    monkeypatch.setattr(type(review), "confirm", lambda self, q: True)
+    review.queue.setFocus()
+    QTest.keyClick(review.queue, Qt.Key.Key_Delete)
+    wait_for(lambda: review.queue.count() == 0)
+
+
+def test_click_a_header_to_sort(app, stocked, window):
+    screen = view(window, "locations")
+    header = screen.copies.header()
+
+    def titles(tree):
+        return [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())]
+
+    def click_header():
+        where = QPoint(header.sectionViewportPosition(0) + 10, header.height() // 2)
+        QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=where)
+
+    click_header()
+    ascending = titles(screen.copies)
+    assert ascending == ["Piranesi", "The Hobbit"]
+    click_header()
+    assert titles(screen.copies) == ascending[::-1]
+    locations.add(app, "Office")
+    window.shell.tick()  # a redraw keeps the chosen order
+    assert titles(screen.copies) == ascending[::-1]
+
+    cat = view(window, "catalogue")
+    cat.list.sortItems(0, Qt.SortOrder.DescendingOrder)
+    staging.ingest(app, IngestInput(isbn="9780340822784", location="Lounge"))
+    window.shell.tick()
+    assert titles(cat.list) == ["The Hobbit", "Piranesi", "Cloud Atlas"]
+
+
+def test_numbers_sort_by_value():
+    from bookshop_bandit_gui.views.widgets import natural_key
+
+    assert sorted(["12 works", "9 works", "1 works"], key=natural_key) == [
+        "1 works",
+        "9 works",
+        "12 works",
+    ]
+    assert sorted(["b", "A", "Vol 10", "vol 2"], key=natural_key) == ["A", "b", "vol 2", "Vol 10"]
