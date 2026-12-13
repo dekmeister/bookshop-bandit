@@ -14,6 +14,16 @@ def check(name, data):
     assert schemas.errors(f"cli/{name}", data) == [], name
 
 
+def test_context_agent_models(cli, root):
+    _, out = cli("context")
+    assert out["agent_models"] == {"read_tile": "haiku", "review_tiles": "sonnet"}
+    with open(root / "config.toml", "a") as fh:
+        fh.write('[llm.agent_models]\nread_tile = "sonnet"\n')
+    _, out = cli("context")
+    check("context", out)
+    assert out["agent_models"] == {"read_tile": "sonnet", "review_tiles": "sonnet"}
+
+
 def test_skill_command_shapes(cli, tmp_path):
     cli("locations", "add", "Attic/Study/Case 2")
     code, out = cli("locations", "list")

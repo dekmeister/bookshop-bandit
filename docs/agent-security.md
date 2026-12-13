@@ -39,7 +39,11 @@ runs them only with the user's answers (`stage confirm` after one yes to a list 
 titles). A session with no person to answer should not be able to run them: add
 both to `deny`.
 
-Headless agents (a non-interactive provider started by the timer) handle
+API providers (`openai-compat`) send one request per task with no tools, so the model can
+only return text, which is validated like any other submit. The photos and messages do leave
+the machine for the configured endpoint. `tasks:*` above lets a session run `tasks run`.
+
+Headless agents (an agent session started by the timer) handle
 untrusted input with no person watching. Run them with the allow-list above,
 no network tools, no file writes outside a scratch directory, and set
 `BOOKSHOP_BANDIT_ACTOR=agent:headless` so their changes are attributable.

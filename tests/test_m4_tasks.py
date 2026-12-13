@@ -70,7 +70,7 @@ def test_non_interactive_provider_run(app):
         ),
     )
     res = llm.run_provider(app)
-    assert res == {"provider": "mock", "done": 1, "failed": 1}
+    assert (res["provider"], res["done"], res["failed"]) == ("mock", 1, 1)
     assert app.db.scalar("SELECT count(*) FROM copies") == 1
 
 

@@ -9,8 +9,8 @@ from typing import List, Optional
 
 import typer
 
-from bookshop_bandit_core import photos, staging, tasks
-from bookshop_bandit_core.errors import EXIT_STAGED, UsageError
+from bookshop_bandit_core import llm, photos, staging, tasks
+from bookshop_bandit_core.errors import EXIT_PROVIDER, EXIT_STAGED, UsageError
 
 from ..output import emit, get_app
 
@@ -281,6 +281,31 @@ def register(app: typer.Typer) -> None:
             res,
             lambda d: _summary_text(applied) if "accepted" in applied else "done",
             code=EXIT_STAGED if staged else 0,
+        )
+
+    @tsk.command("run")
+    def tasks_run(
+        provider: Optional[str] = typer.Option(
+            None, "--provider", help="Instead of llm.provider, e.g. openrouter."
+        ),
+        kind: Optional[str] = typer.Option(None, "--kind"),
+        limit: Optional[int] = typer.Option(
+            None, "--limit", help="Most tasks to do (default llm.max_tasks_per_run)."
+        ),
+    ) -> None:
+        """Have an API provider do the queued tasks, with no agent session."""
+        a = get_app()
+        if llm.build(a, provider).interactive:
+            raise UsageError(
+                "the provider is interactive: pass --provider (e.g. openrouter) or set "
+                "llm.provider"
+            )
+        res = llm.run_provider(a, name=provider, kind=kind, limit=limit)
+        emit(
+            res,
+            lambda d: f"{res['done']} done, {res['failed']} failed, {res['waiting']} waiting"
+            + (f"\nstopped: {res['stopped']}" if res["stopped"] else ""),
+            code=EXIT_PROVIDER if res["stopped"] else 0,
         )
 
     @tsk.command("retry")

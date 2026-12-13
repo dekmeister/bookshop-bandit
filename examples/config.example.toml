@@ -3,6 +3,18 @@
 [providers]
 contact = "you@example.com"   # sent to Open Library in the User-Agent
 
+# Models for the subagents a Claude Code session starts to read shelf photos.
+# [llm.agent_models]
+# read_tile = "haiku"
+# review_tiles = "sonnet"
+
+# Have an API model do the tasks instead (docs/providers.md). The key goes in secrets.toml.
+# [llm]
+# provider = "openrouter"
+# [llm.providers.openrouter.models]
+# read_tile = "anthropic/claude-haiku-5.5"
+# review_tiles = "anthropic/claude-sonnet-5.5"
+
 [feeds.mail]
 plugin = "jmap"
 mailbox = "Books"

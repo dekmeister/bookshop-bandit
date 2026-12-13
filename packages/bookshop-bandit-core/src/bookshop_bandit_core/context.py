@@ -24,6 +24,7 @@ def build(app: App) -> dict[str, Any]:
             "ingest.auto_accept_titles": cfg.threshold("ingest.auto_accept_titles"),
         },
         "llm_provider": cfg.get("llm.provider"),
+        "agent_models": cfg.get("llm.agent_models"),
         "tag_groups": [
             {k: g[k] for k in ("name", "applies_to", "cardinality", "vocabulary", "visibility")}
             | {"values": [v["value"] for v in g["values"]]}

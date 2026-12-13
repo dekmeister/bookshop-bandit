@@ -228,7 +228,7 @@ to build it.
 - **Subscription first, extensible.** Tiles are `read_tile` tasks in the queue. The
   instructions travel in the task input, so an API `LLMProvider` (M8) can do them unchanged.
   In Claude Code the skill claims every tile (`tasks next --all`, which lists the tasks
-  without their inputs) and gives each to a Sonnet subagent that reads its own task and
+  without their inputs) and gives each to a subagent that reads its own task and
   submits it. The orchestrating session never loads a tile image.
 - **Sonnet reads, Opus reviews** (owner, 2026-12-13). On the trial photo, Sonnet tile
   readers were about 3× faster than Opus but found 92 books against ~115. Most of the
@@ -240,6 +240,18 @@ to build it.
   (an overview plus at most 8 patches) instead of about 27k for the six tiles, and lists
   changes only, so its output stays short. Nothing is staged before the review, so a
   reviewer's correction never has to undo a staged item.
+- **Haiku reads, Sonnet reviews** (owner, 2026-12-13), replacing Sonnet and Opus, to cut
+  cost. Not yet measured: compare books found and confident misreadings with the figures
+  above. The review looks closely only at flagged spots, so it may not recover books a
+  reader never marked. Both are defaults of `llm.agent_models`, which the skill reads
+  from `context`.
+- **API providers** (owner, 2026-12-13): tasks can be done interactively or unattended.
+  The Claude Code skill stays on the subscription; `openai-compat` runs the same tasks
+  against any OpenAI-compatible endpoint, OpenRouter first, with the model set per task
+  kind. One request per task and no tools, so untrusted input reaches nothing that can
+  act. The schema is sent without `strict`, which rejects optional fields; `submit`
+  validates it anyway. A provider failure (key, credit, network) stops the run and costs
+  no task attempt. The default OpenRouter models have not been tried on real photos.
 - **Task kinds are no longer a CHECK constraint** (migration 0005). A new kind, built-in
   or a plugin's, needs no table rebuild.
 - **Training:** `vision labels` exports merged regions in the eval format, marked

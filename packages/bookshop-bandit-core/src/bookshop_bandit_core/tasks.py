@@ -269,6 +269,26 @@ def fail(app: App, task_id: str, error: str) -> None:
         app.log("task.fail", "llm_task", task_id, {"error": error[:500], "status": status})
 
 
+def release(app: App, task_id: str, error: str) -> None:
+    """Give a claimed task back without counting the attempt: the provider failed, not
+    the task."""
+    with app.write() as db:
+        row = db.one("SELECT status, attempts FROM llm_tasks WHERE id = ?", (task_id,))
+        if row["status"] != "claimed":
+            return
+        db.update(
+            "llm_tasks",
+            {"id": task_id},
+            {
+                "status": "queued",
+                "attempts": max(0, row["attempts"] - 1),
+                "error": error[:2000],
+                "lease_until": None,
+            },
+        )
+        app.log("task.release", "llm_task", task_id, {"error": error[:500]})
+
+
 def retry(app: App, task_id: str) -> dict[str, Any]:
     with app.write() as db:
         if not db.update(

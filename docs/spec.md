@@ -392,7 +392,16 @@ model call.
 | --- | --- | --- |
 | `interactive` (default, built in) | A skill in a Claude Code session runs `tasks next` / `tasks submit` | No key or per-call cost. Waits for the next session. |
 | Headless agent *(planned)* | The timer starts a non-interactive agent with narrow permissions | Automatic, but an agent with tools handles untrusted input |
-| API / local model *(planned)* | The core calls a model directly, with no tools | Automatic and contained. Costs per token (capped by `llm.max_tasks_per_run`), or weaker on worn spines |
+| `openai-compat` (built in) | `run` or `tasks run` sends each task to an OpenAI-compatible endpoint (OpenRouter, OpenAI, a local model), with no tools | Automatic and contained. Costs per token (capped by `llm.max_tasks_per_run`), or weaker on worn spines |
+
+**API providers:** `llm.provider` (or `tasks run --provider`) names a
+`[llm.providers.<name>]` table: `base_url`, `model`, `models.<kind>`, and optionally
+`concurrency` (4), `timeout`, `max_tokens` (32000; 0 omits it), `retries`,
+`response_format` (`json_schema`, `json_object`, `none`), `extra_body`, and for OpenRouter
+`data_collection` (`deny`) and `zdr`. The key is the secret `llm.<name>.api_key`.
+`openrouter` is predefined. Setting up another is in [providers](providers.md). Token use
+and cost are logged per task (`llm.usage` events). A provider failure stops the run and
+returns its tasks to the queue without counting an attempt.
 
 ## Feeds and notifications
 
@@ -598,9 +607,9 @@ Skills are generic procedures. Everything specific to a household comes from dat
 3. Classical: read the overview and contact sheets, then `stage add --batch FILE`,
    validated against `schema/cli/stage-add.json`.
 4. Tiles: claim the photo's tiles with `tasks next --kind read_tile --all` and give each
-   to a Sonnet subagent with the brief `tile-reader.md`. The subagent reads its own task,
+   to a subagent (`llm.agent_models.read_tile`, default Haiku) with the brief `tile-reader.md`. The subagent reads its own task,
    outlines and reads its tile, and submits it. The last submit merges, then either
-   stages or queues a `review_tiles` task. That task goes to an Opus subagent with the
+   stages or queues a `review_tiles` task. That task goes to a subagent (`llm.agent_models.review_tiles`, default Sonnet) with the
    brief `photo-reviewer.md`, and its submit stages. Neither tile nor review images enter
    the orchestrating session's context.
 5. Present flagged items, then `stage resolve`. Anything unanswered stays staged.
@@ -681,7 +690,7 @@ directory. The actor comes from `$BOOKSHOP_BANDIT_ACTOR`, or else the OS user.
 | Locations | `locations list\|show\|add\|rename\|alias` |
 | Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one) |
 | Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID …`, `stage confirm ID…`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
-| LLM tasks | `tasks list\|next\|show\|retry` (`next` and `show` leave out empty region fields unless `--full`), `tasks submit ID --output FILE [--full]` |
+| LLM tasks | `tasks list\|next\|show\|retry` (`next` and `show` leave out empty region fields unless `--full`), `tasks submit ID --output FILE [--full]`, `tasks run [--provider N] [--kind K] [--limit N]` |
 | Feeds and reports | `feeds list\|process\|test\|release\|dismiss`, `notify test NAME`, `reports preview\|list\|show` |
 | Data | `export json [PATH]`, `import json PATH` |
 | Publish | `publish [--output NAME] [--dry-run] [--diff]` |

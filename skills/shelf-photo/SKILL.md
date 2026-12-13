@@ -43,7 +43,7 @@ Pass on any `warnings` from it; they don't affect the books.
 
 From the context, read `instance`, `locations` (paths and aliases),
 `profile.settings`, `profile.house_rules`, `thresholds`, `staged`, `tasks` and
-`held_mail`.
+`held_mail`. `agent_models` names the model to start each kind of subagent on.
 
 Tell the user about each message in `held_mail.messages`: sender, subject, date,
 `reason`, and whether it was quarantined, unrouted or failed. The reasons are
@@ -64,6 +64,19 @@ It checks the message again. Exit `3` with `released: false` means it still
 fails; give the new `message.reason`. If the user doesn't want to hear about a
 message again, run `bookshop-bandit feeds dismiss MESSAGE_ID --json`; it stays
 held and can still be released later.
+
+Who does the queued tasks depends on `llm_provider`. If it is not `interactive`, an API
+provider does them, not you: run
+
+```sh
+bookshop-bandit tasks run --json
+```
+
+and repeat while it reports `done` above 0 and `waiting` above 0. Stop if `stopped` is
+set (exit `5`) and tell the user why. Don't open task images. Tell the user the counts and
+the `usage` cost. The same applies to tasks queued later by `vision prep`; then report as
+in step 4. If the user asks you to do the reading yourself, or to use an API provider for
+one batch (`tasks run --provider openrouter`), do as they ask.
 
 If `llm_provider` is `interactive`, drain the queue:
 
@@ -211,8 +224,8 @@ Each task carries everything needed in `task.input` and its output schema in
   1. Claim every waiting tile at once:
      `bookshop-bandit tasks next --kind read_tile --all --json`. It lists each task's `id`,
      `photo_id` and `tile`, without the inputs (the subagents read those).
-  2. If you can start subagents, start one per task, all at once, on the Sonnet model,
-     each with `tile-reader.md` (in this skill's folder) as its brief, its task ID and an
+  2. If you can start subagents, start one per task, all at once, on the
+     `agent_models.read_tile` model from the context, each with `tile-reader.md` (in this skill's folder) as its brief, its task ID and an
      absolute output path (one per task). Don't open the tiles yourself. Without
      subagents, follow `tile-reader.md` for each task in turn.
   3. Each subagent submits its own tile. When the last tile of a photo is submitted, the
@@ -225,8 +238,8 @@ Each task carries everything needed in `task.input` and its output schema in
      `stage list --photo PHOTO_ID --json` for the questions.
 - `review_tiles`: one photo's merged books, checked where they most likely went wrong.
   Claim them all with `bookshop-bandit tasks next --kind review_tiles --all --json` and
-  start one subagent per task on the **Opus** model, with `photo-reviewer.md` as its brief,
-  its task ID and an absolute output path. Reviews of different photos run in parallel.
+  start one subagent per task on the `agent_models.review_tiles` model, with `photo-reviewer.md`
+  as its brief, its task ID and an absolute output path. Reviews of different photos run in parallel.
   The reviewer sees an overview and a few full-resolution patches, not the whole photo
   again, and answers with changes only. Its submit stages the photo's books. Don't open
   the review images yourself.

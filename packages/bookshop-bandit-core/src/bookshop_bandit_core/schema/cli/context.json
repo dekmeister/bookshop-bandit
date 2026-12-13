@@ -3,7 +3,8 @@
   "$id": "https://bookshop-bandit.invalid/schema/cli/context.json",
   "title": "context --json output",
   "type": "object",
-  "required": ["ok", "instance", "locations", "profile", "thresholds", "llm_provider", "tag_groups", "counts",
+  "required": ["ok", "instance", "locations", "profile", "thresholds", "llm_provider", "agent_models",
+               "tag_groups", "counts",
                "staged", "tasks", "held_mail", "audits_due"],
   "properties": {
     "ok": {"const": true},
@@ -13,6 +14,9 @@
                 "properties": {"settings": {"type": "object"}, "house_rules": {"type": "string"}}},
     "thresholds": {"type": "object"},
     "llm_provider": {"type": "string"},
+    "agent_models": {
+      "description": "Subagent model per task kind, for a session that does the tasks itself.",
+      "type": "object", "additionalProperties": {"type": "string"}},
     "tag_groups": {"type": "array"},
     "counts": {"type": "object", "required": ["works", "copies"]},
     "staged": {"type": "object", "additionalProperties": {"type": "integer"}},

@@ -27,7 +27,8 @@ idempotent.
    quarantined; mail for another instance is left alone and reported).
 2. Retry lookups left pending by a network failure.
 3. Let a non-interactive LLM provider work through the queue (the default
-   interactive provider leaves tasks for your next Claude Code session).
+   interactive provider leaves tasks for your next Claude Code session; see
+   [providers](providers.md#llm-providers)).
 4. Build the publish preview and diff; push only if `publish.auto = true`.
 5. Export JSON to `backup.export_path` if set (commit it to a per-instance git
    repository for history).

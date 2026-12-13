@@ -27,6 +27,9 @@ def run(app: App, *, notify: bool = True) -> dict[str, Any]:
         step("feeds", lambda: process(app))
     step("retry", lambda: len(staging.retry_pending(app)))
     step("llm", lambda: llm.run_provider(app))
+    stopped = out.get("llm", {}).get("stopped")
+    if stopped:
+        out["errors"].append({"step": "llm", "code": "PROVIDER", "message": stopped})
     step(
         "publish", lambda: _publish_summary(publish(app, push=bool(app.config.get("publish.auto"))))
     )

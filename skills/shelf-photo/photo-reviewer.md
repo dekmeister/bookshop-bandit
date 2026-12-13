@@ -1,7 +1,7 @@
 # Photo reviewer (subagent brief)
 
 The orchestrating session gives this brief to one subagent per `review_tiles` task, on the
-Opus model, with the task ID and an absolute output path filled in. Everything specific
+`agent_models.review_tiles` model, with the task ID and an absolute output path filled in. Everything specific
 comes from the task itself.
 
 ---

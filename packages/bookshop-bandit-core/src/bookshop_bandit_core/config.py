@@ -37,6 +37,19 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_attempts": 3,
         "lease_seconds": 1800,
         "max_tasks_per_run": 20,
+        # Models for the subagents an interactive session starts, per task kind
+        # (names its harness knows, e.g. haiku, sonnet, opus).
+        "agent_models": {"read_tile": "haiku", "review_tiles": "sonnet"},
+        # API providers, chosen with llm.provider or `tasks run --provider`. The model is
+        # models.<kind>, else model. Keys are secrets: llm.<name>.api_key.
+        "providers": {
+            "openrouter": {
+                "plugin": "openai-compat",
+                "base_url": "https://openrouter.ai/api/v1",
+                "model": "anthropic/claude-haiku-5.5",
+                "models": {"review_tiles": "anthropic/claude-sonnet-5.5"},
+            },
+        },
     },
     "vision": {
         "pipeline": "classical",  # or "tiles": LLM-read overlapping tiles (vision/tiles)

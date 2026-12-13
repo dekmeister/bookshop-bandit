@@ -172,3 +172,48 @@ then add `"examplebooks"` to `providers.order`.
 - Set `providers.min_interval = 0` in a test config so pacing does not slow the suite.
 
 See `tests/test_m1_providers.py` for examples.
+
+## LLM providers
+
+Queued tasks (reading photos and messages) are done by the provider in `llm.provider`.
+`interactive`, the default, leaves them for a Claude Code session, whose subagent models
+are `llm.agent_models`. Any other provider does them unattended, from `bookshop-bandit run`
+or `bookshop-bandit tasks run`.
+
+`openrouter` is predefined. It needs only a key:
+
+```toml
+# secrets.toml
+[llm.openrouter]
+api_key = "sk-or-..."                       # or BOOKSHOP_BANDIT_LLM_OPENROUTER_API_KEY
+```
+
+```sh
+bookshop-bandit tasks run --provider openrouter          # this time only
+```
+
+```toml
+# config.toml
+[llm]
+provider = "openrouter"                     # always
+
+[llm.providers.openrouter.models]
+read_tile = "qwen/qwen3.8-flash"            # any vision model; other kinds use .model
+```
+
+Any other OpenAI-compatible endpoint is another table:
+
+```toml
+[llm.providers.local]
+base_url = "http://localhost:11434/v1"      # e.g. Ollama
+model = "some-vision-model"
+concurrency = 1
+```
+
+For OpenAI itself, set `max_tokens = 0`, since its newer models reject that field (use
+`extra_body = { max_completion_tokens = 32000 }`). A third-party package can add a
+`plugin` under the `bookshop_bandit.llm` entry-point group.
+
+Photos and messages are sent to the endpoint. For OpenRouter, only hosts that don't
+collect data are used (`data_collection = "deny"`); `zdr = true` also requires zero data
+retention.

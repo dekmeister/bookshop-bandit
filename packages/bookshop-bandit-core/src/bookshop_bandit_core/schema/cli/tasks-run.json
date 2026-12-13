@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/cli/tasks-run.json",
+  "title": "tasks run --json output",
+  "type": "object",
+  "required": ["ok", "provider", "done", "failed", "waiting", "stopped", "errors", "usage"],
+  "properties": {
+    "ok": {"const": true},
+    "provider": {"type": "string"},
+    "done": {"type": "integer"},
+    "failed": {"type": "integer"},
+    "waiting": {"type": "integer", "description": "Tasks (of --kind) still queued."},
+    "stopped": {"type": ["string", "null"],
+                "description": "Why the provider stopped the run early (exit 5)."},
+    "errors": {"type": "array", "items": {"type": "object", "required": ["task_id", "kind", "error"]}},
+    "usage": {"type": "object", "required": ["input_tokens", "output_tokens", "cost"],
+              "properties": {"input_tokens": {"type": "integer"},
+                             "output_tokens": {"type": "integer"},
+                             "cost": {"type": "number",
+                                      "description": "As the endpoint reports it; 0 if it doesn't."}}}
+  }
+}
