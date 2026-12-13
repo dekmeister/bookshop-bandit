@@ -229,10 +229,26 @@ def register(app: typer.Typer) -> None:
         full: bool = typer.Option(
             False, "--full", help="Every region field, including empty ones and stray OCR."
         ),
+        all_: bool = typer.Option(
+            False,
+            "--all",
+            help="Claim every claimable task (of --kind) and list them without their inputs, "
+            "for handing out to parallel workers; each reads its own with tasks show.",
+        ),
     ) -> None:
         """Claim the next task under a lease. Its input carries everything needed. Region
         hints leave out empty fields (kind is spine unless given) unless --full."""
         a = get_app()
+        if all_:
+            claimed = tasks.claim_all(a, "interactive", kind=kind)
+            emit(
+                {"tasks": claimed},
+                lambda d: "\n".join(
+                    f"{t['kind']} {t.get('tile', '')} {t['id']}".replace("  ", " ") for t in claimed
+                )
+                or "queue empty",
+            )
+            return
         t = tasks.claim(a, "interactive", kind=kind)
         if not t:
             emit({"task": None}, "queue empty")
@@ -280,11 +296,20 @@ def register(app: typer.Typer) -> None:
         photo: Path,
         location: Optional[str] = typer.Option(None, "--location", "-l"),
         audit: Optional[str] = typer.Option(None, "--audit", help="Audit ID (M7)."),
-        queue: bool = typer.Option(False, "--queue", help="Queue a read_regions task."),
+        queue: bool = typer.Option(
+            False, "--queue", help="Queue a read_regions task (the tiles pipeline always queues)."
+        ),
         no_ocr: bool = typer.Option(False, "--no-ocr"),
         force: bool = typer.Option(False, "--force", help="Re-run even if already prepared."),
+        pipeline: Optional[str] = typer.Option(
+            None,
+            "--pipeline",
+            help="classical (segmenter + crops) or tiles (one read_tile task per tile); "
+            "default: config vision.pipeline.",
+        ),
     ) -> None:
-        """Segment a shelf photo into numbered spine/cover crops with OCR and barcode hints."""
+        """Prepare a shelf photo: numbered crops with OCR and barcode hints (classical), or
+        overlapping ruler-framed tiles queued as read_tile tasks (tiles)."""
         from bookshop_bandit_core.vision.pipeline import prep
 
         res = prep(
@@ -295,13 +320,37 @@ def register(app: typer.Typer) -> None:
             queue=queue,
             use_ocr=not no_ocr,
             force=force,
+            pipeline=pipeline,
         )
-        emit(
-            res,
-            lambda d: (
+
+        def text(d):
+            if d.get("pipeline") == "tiles":
+                return (
+                    f"{len(d['tiles'])} tiles queued as read_tile tasks"
+                    + (" (already prepared)" if d.get("reused") else "")
+                    + f"\nlayout: {d['layout']}"
+                )
+            return (
                 f"{sum(d['counts'].values())} regions {d['counts']}\n"
                 f"overview: {d['overview']}\nsheets: " + ", ".join(d["sheets"])
-            ),
+            )
+
+        emit(res, text)
+
+    @vis.command("labels")
+    def vision_labels(
+        photo_ids: list[str],
+        out: Path = typer.Option(..., "--out", help="Dataset directory (labels.json is updated)."),
+    ) -> None:
+        """Add photos and their merged regions (tiles pipeline) to an eval/training dataset,
+        marked reviewed: false until a person has corrected them."""
+        from bookshop_bandit_core.vision.tiles.pipeline import export_labels
+
+        res = export_labels(get_app(), photo_ids, out)
+        emit(
+            res,
+            lambda d: "\n".join(f"{p['photo']}: {p['regions']} regions" for p in d["photos"])
+            + f"\n{d['labels']}",
         )
 
     @vis.command("eval")

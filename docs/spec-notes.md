@@ -196,6 +196,56 @@ Decided 2026-12-13, after the first full run (11 photos, 740 items, none accepte
   at once (they had arrived as the site only). `tasks next` leaves out empty region
   fields, about half the output.
 
+### LLM tiles (decided 2026-12-13)
+
+The classical segmenter labelled about 56% of its regions on the first 11 real photos as
+`not_a_book` and missed 171 books. A trial on the hardest photo (frames, a run of 30
+identical Time-Life spines, flat piles, a magazine stack), with one subagent per
+ruler-framed tile, found about 115 real books where the segmenter had found about 33. It
+boxed each of the 30 series spines separately, where the segmenter had made 3 boxes.
+Overlapping tiles placed the same book within about 5 px of each other. The owner chose
+to build it.
+
+- **Separate, not a `Segmenter`.** The LLM reads as it outlines, so it doesn't fit the
+  port (geometry in, crops out, reading later). It is a second pipeline under
+  `vision/tiles/`, picked by `vision.pipeline`. The classical code is unchanged.
+- **Reading in the same pass**, at the owner's request: a spine is seen once, at full
+  resolution, with its neighbours. This also removes the second `read_regions` pass,
+  which loaded an overview and every contact sheet into one session.
+- **Coordinates come from a ruler labelled in full-photo pixels.** The reader never
+  converts from tile coordinates, and a provider that scales the image doesn't shift
+  anything.
+- **Merge rules from the trial.** Plain union-find chained 14 touching spines into one
+  box, so two boxes from one tile are never merged. Flat books are ~30 px thick, so a
+  15 px error kills polygon overlap and they need an axis test. A cut-off fragment reads
+  a different part of the spine ("TIME-LIFE BOOKS" against "GREAT CITIES/CAIRO"), so
+  its text can't veto a match.
+- **Guesses are dropped, not staged.** The doubtful boxes in the trial were all
+  guesses at books behind photo frames, each with `box_confidence` ≤ 0.5 and seen by one
+  tile. They are kept in the manifest's `dropped` list for review.
+- **Confidence caps keep SC-14:** 0.6 where whole views disagree, 0.8 where most of
+  the covering tiles missed the book. `PARTIAL_SPINE` where no tile saw it whole.
+- **Subscription first, extensible.** Tiles are `read_tile` tasks in the queue. The
+  instructions travel in the task input, so an API `LLMProvider` (M8) can do them unchanged.
+  In Claude Code the skill claims every tile (`tasks next --all`, which lists the tasks
+  without their inputs) and gives each to a Sonnet subagent that reads its own task and
+  submits it. The orchestrating session never loads a tile image.
+- **Sonnet reads, Opus reviews** (owner, 2026-12-13). On the trial photo, Sonnet tile
+  readers were about 3× faster than Opus but found 92 books against ~115. Most of the
+  misses were books cut off at a tile edge, left for the neighbouring tile (despite the
+  instructions), and a run of upright cookbooks at the photo's bottom edge. Opus
+  re-reading every tile would cost the whole of the saving, so the review is aimed. The
+  core picks the spots from signals it already has (support, disagreement, confidences,
+  dropped guesses, readers' `skipped` areas). The reviewer sees about 12.5k image tokens
+  (an overview plus at most 8 patches) instead of about 27k for the six tiles, and lists
+  changes only, so its output stays short. Nothing is staged before the review, so a
+  reviewer's correction never has to undo a staged item.
+- **Task kinds are no longer a CHECK constraint** (migration 0005). A new kind, built-in
+  or a plugin's, needs no table rebuild.
+- **Training:** `vision labels` exports merged regions in the eval format, marked
+  `reviewed: false`. Once corrected they are the labelled set SC-14 has been waiting for,
+  and data for a learned segmenter.
+
 ## M3: publish
 
 - **Nested snapshot.** Works carry their authors, editions, publishers and

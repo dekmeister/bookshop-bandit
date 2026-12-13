@@ -311,11 +311,69 @@ this set, not from guesses. See [vision-eval.md](vision-eval.md).
 **Backends:** a learned segmenter can be added behind the `Segmenter` port as an
 extra *(planned)* without changing callers.
 
+### LLM tiles
+
+`vision.pipeline = "tiles"` (or `vision prep --pipeline tiles`) replaces steps 2–4 with an
+LLM that both outlines and reads the books. The classical pipeline stays as it is
+(`classical`, the default), and the code is separate (`vision/tiles/`).
+
+1. **Tile:** after normalising, the photo is cut into overlapping tiles (`vision.tiles`:
+   1760 px with 400 px overlap; photos over 4032 px are scaled down for tiling). Each
+   tile is framed by a white ruler labelled in full-photo pixels, so the reader reports
+   coordinates in the photo's frame whatever size the image reaches it at. A tile is
+   sized to reach the model unscaled (1856 px with the ruler, about 4,500 image tokens).
+   A 3000×4000 photo makes 6 tiles.
+2. **Read:** one `read_tile` task per tile. The reader returns every book in the tile:
+   a 4-corner outline, pose (`upright`, `leaning`, `flat`, `face_out`), the tile edges it
+   runs past, `box_confidence`, the spine text, and the reading (`title`, `authors`, …,
+   `confidence`, or `unreadable`). Reading in the same pass as the outlining means a
+   spine is seen once, at full resolution, with its neighbours for context. The task
+   carries its instructions (`vision/tiles/instructions.md`), so any provider can do it.
+3. **Merge**, when the last tile of a run is submitted:
+   - A book seen in several tiles is matched by overlap, or for thin flat books by an
+     axis test (parallel, centre lines close). Two boxes from one tile are always
+     different books. Spine text can veto a match, unless one view is cut off by a tile
+     edge.
+   - The outline comes from a view that is not cut off, and the reading from the most
+     confident view.
+   - `support` = tiles that saw the book / tiles covering it. A guess (`box_confidence`
+     below 0.5) that no second tile confirms is dropped, and kept in the manifest's
+     `dropped` list.
+   - A reading's confidence is capped at 0.6 where whole views disagree, and at 0.8
+     where most readers missed the book. A book only ever seen cut off is `PARTIAL_SPINE`.
+4. **Review** (`vision.tiles.review`: `auto`, the default, reviews a photo when anything is
+   flagged; `always`; `never`). The core flags books for a closer look:
+   - books not every covering tile saw;
+   - views that read a book differently;
+   - `box_confidence` below 0.7;
+   - books with no reading or a doubtful one;
+   - books only ever seen cut off.
+   It also includes dropped guesses and the areas readers list in `skipped`. Nearby spots
+   are grouped into at most 8 full-resolution patches of 1100 px. One `review_tiles`
+   task gets an overview (the whole photo, scaled down, every book outlined and numbered),
+   the patches, and a short list of the books. A stronger model answers with changes
+   only: `drop`, `same_book_as`, `replace` (fix or split) or `add`. Every book it doesn't
+   mention stands. Its readings are not capped. A change naming a book that doesn't exist
+   is rejected, and the task stays claimed. The merged state waits in
+   `tiles/merged.json`, and nothing is staged until the review is submitted. On the trial
+   photo a review was about 12.5k image tokens, where re-reading the six tiles would be
+   about 27k.
+5. **Outputs:** crops, `overview.jpg`, `manifest.json` (`segmenter: llm-tiles`, with each
+   region's outline, pose, support, reading and whether the reviewer set it) and
+   `photo_regions`, as the classical pipeline. The readings are staged as a `read_regions`
+   output would be, in the same transaction.
+
+**Training data:** `vision labels PHOTO_ID… --out DIR` copies photos and their merged
+regions into an evaluation set (`labels.json`, marked `reviewed: false`). Once corrected,
+the set scores the classical segmenter and can train a learned one.
+
 ## LLM task queue
 
 Every step that needs reading or judgement is a row in `llm_tasks`, never an inline
 model call.
-- **Task kinds:** `read_regions`, `parse_text` (free text → candidates),
+- **Task kinds:** `read_regions`, `read_tile` (one tile of a shelf photo, see LLM tiles),
+  `review_tiles` (one photo's merged books, checked at the flagged spots),
+  `parse_text` (free text → candidates),
   `parse_correction` (answer or correction → operations) and `audit_match`
   *(planned)*.
 - **Contract:** a task carries everything needed (crops, manifest, context, profile).
@@ -326,7 +384,9 @@ model call.
 - **Failure:** an invalid output returns the task to the queue. After
   `llm.max_attempts` the task is `failed`, and only the interactive provider claims
   it. A failure is not retried within the same run.
-- **Dedupe:** `dedupe_key` gives one `read_regions` task per photo.
+- **Dedupe:** `dedupe_key` gives one `read_regions` task per photo, and one `read_tile`
+  task per tile of a tiling run.
+- **Kinds are registered in code** (`tasks.KINDS`), not in a database constraint.
 
 | Provider | How | Trade-off |
 | --- | --- | --- |
@@ -535,8 +595,14 @@ Skills are generic procedures. Everything specific to a household comes from dat
 **shelf-photo:**
 1. `context`
 2. `vision prep PHOTO --location L`
-3. Read the overview and contact sheets.
-4. `stage add --batch FILE`, validated against `schema/cli/stage-add.json`
+3. Classical: read the overview and contact sheets, then `stage add --batch FILE`,
+   validated against `schema/cli/stage-add.json`.
+4. Tiles: claim the photo's tiles with `tasks next --kind read_tile --all` and give each
+   to a Sonnet subagent with the brief `tile-reader.md`. The subagent reads its own task,
+   outlines and reads its tile, and submits it. The last submit merges, then either
+   stages or queues a `review_tiles` task. That task goes to an Opus subagent with the
+   brief `photo-reviewer.md`, and its submit stages. Neither tile nor review images enter
+   the orchestrating session's context.
 5. Present flagged items, then `stage resolve`. Anything unanswered stays staged.
    With many items, summarise by review group and confirm the `exact` group with one
    yes (`stage confirm`).
@@ -608,7 +674,7 @@ directory. The actor comes from `$BOOKSHOP_BANDIT_ACTOR`, or else the OS user.
 | Entities | `authors\|publishers list\|edit\|merge`, `series list\|edit` |
 | Tags | `tags group add`, `tags value add`, `tags list`, `tag ID group:value`, `untag ID group:value` |
 | Locations | `locations list\|show\|add\|rename\|alias` |
-| Vision and photos | `vision prep PHOTO [--location L]`, `vision eval DATASET`, `photos list\|show`, `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one) |
+| Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one) |
 | Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID …`, `stage confirm ID…`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
 | LLM tasks | `tasks list\|next\|show\|retry` (`next` and `show` leave out empty region fields unless `--full`), `tasks submit ID --output FILE [--full]` |
 | Feeds and reports | `feeds list\|process\|test\|release\|dismiss`, `notify test NAME`, `reports preview\|list\|show` |
@@ -648,7 +714,7 @@ Each milestone ends in a working, tested slice. Test files are named by mileston
 | M | Scope | State |
 | --- | --- | --- |
 | M1 | Core: schema, migrations, identity, normaliser, locations, providers, catalogue CLI, event log, JSON round trip | Built |
-| M4 | Staging, matching, duplicate rule, task queue and interactive provider, `vision prep`, evaluation set, `shelf-photo` skill | Built |
+| M4 | Staging, matching, duplicate rule, task queue and interactive provider, `vision prep`, evaluation set, `shelf-photo` skill; LLM tiles pipeline | Built |
 | M3 | Policy, `PublicSnapshot`, JSON publisher, `local`/`rsync` targets, opt-in push, leak test, `instance fork`, merge fixture | Built |
 | M5 | Feed and notifier ports, JMAP, routing, verification, receipts, quarantine and release, numbered reports with replies, `run` timer | Built |
 | M6 | Desktop editor and the CLI parity test | Built |

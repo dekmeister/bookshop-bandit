@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import cv2
@@ -202,6 +203,97 @@ def test_photo_attachment_queues_read_regions_once(fapp, tmp_path):
     assert fapp.db.scalar("SELECT count(*) FROM llm_tasks WHERE kind = 'read_regions'") == 1
     t = tasks.claim(fapp, "interactive", kind="read_regions")
     assert t["input"]["location"] == "Attic/Lounge"
+
+
+def _shelf_attachment():
+    img, truth = make_shelf(seed=1)
+    data = cv2.imencode(".jpg", img)[1].tobytes()
+    att = Attachment(name="shelf.jpg", mime_type="image/jpeg", size=len(data), fetch=lambda: data)
+    return att, truth
+
+
+def _isbn_attachment():
+    data = b"9780261102217\n"
+    return Attachment(name="isbns.txt", mime_type="text/plain", size=len(data), fetch=lambda: data)
+
+
+def _count(app, sql, *args):
+    return app.db.scalar(sql, args)
+
+
+def test_tiles_photo_does_not_stop_the_rest_of_the_message(fapp):
+    """Under vision.pipeline = "tiles" a photo queues read_tile tasks, and the attachments
+    and body text after it are still handled."""
+    fapp.config.data["vision"]["pipeline"] = "tiles"
+    photo, _ = _shelf_attachment()
+    fapp.feed.add(
+        "m1",
+        "Also picked up Cloud Atlas by David Mitchell",
+        attachments=[photo, _isbn_attachment()],
+    )
+    res = process(fapp)
+    assert res["feeds"][0]["processed"] == 1, fapp.db.scalar("SELECT error FROM feed_receipts")
+    tiles = _count(fapp, "SELECT count(*) FROM llm_tasks WHERE kind = 'read_tile'")
+    assert tiles == 4
+    assert _count(fapp, "SELECT count(*) FROM llm_tasks WHERE kind = 'parse_text'") == 1
+    assert (
+        _count(fapp, "SELECT count(*) FROM ingest_items WHERE source_ref LIKE 'mail:m1#att%'") == 1
+    )
+    receipt = fapp.db.one("SELECT * FROM feed_receipts")
+    assert len(json.loads(receipt["task_ids"])) == tiles + 1
+    t = tasks.claim(fapp, "interactive", kind="read_tile")
+    assert t["input"]["location"] == "Attic/Study" and t["input"]["source"] == "feed:mail"
+
+
+@pytest.mark.parametrize("tiles_done", [False, True])
+def test_failed_tiles_message_retries_without_duplicates(fapp, monkeypatch, tiles_done):
+    """A message that failed after its photo was tiled is retried on the next run. The retry
+    reuses the photo's run and tasks, even once they are done and their books staged."""
+    from test_m4_tiles import simulate
+
+    fapp.config.data["vision"]["pipeline"] = "tiles"
+    photo, truth = _shelf_attachment()
+    fapp.feed.add("m1", "", attachments=[photo, _isbn_attachment()])
+
+    real = staging.ingest
+
+    def broken(app, item):  # the attachment after the photo fails
+        raise OSError("disk full")
+
+    monkeypatch.setattr(staging, "ingest", broken)
+    assert process(fapp)["feeds"][0]["failed"] == 1
+    first = [
+        r["id"]
+        for r in fapp.db.all("SELECT id FROM llm_tasks WHERE kind = 'read_tile' ORDER BY id")
+    ]
+    assert len(first) == 4
+    monkeypatch.setattr(staging, "ingest", real)
+
+    staged = 0
+    if tiles_done:
+        (photo_id,) = [r["id"] for r in fapp.db.all("SELECT id FROM photos")]
+        meta = json.loads((fapp.data_dir / "vision" / photo_id / "tiles/tiles.json").read_text())
+        outputs = simulate(meta, truth)
+        for _ in first:
+            t = tasks.claim(fapp, "interactive", kind="read_tile")
+            applied = tasks.submit(fapp, t["id"], outputs[t["input"]["tile"]])["applied"]
+        assert applied["merged"]["books"] == len(truth)
+        staged = _count(fapp, "SELECT count(*) FROM ingest_items")
+        assert staged == len(truth)
+
+    res = process(fapp)
+    assert res["feeds"][0]["processed"] == 1, fapp.db.scalar("SELECT error FROM feed_receipts")
+    assert fapp.feed.acks == [("m1", "processed")]
+    again = [
+        r["id"]
+        for r in fapp.db.all("SELECT id FROM llm_tasks WHERE kind = 'read_tile' ORDER BY id")
+    ]
+    assert again == first
+    assert _count(fapp, "SELECT count(*) FROM llm_tasks WHERE kind != 'read_tile'") == 0
+    assert _count(fapp, "SELECT count(*) FROM photos") == 1
+    assert _count(fapp, "SELECT count(*) FROM ingest_items") == staged + 1  # + the ISBN file
+    receipt = fapp.db.one("SELECT * FROM feed_receipts")
+    assert sorted(json.loads(receipt["task_ids"])) == first and receipt["attempts"] == 2
 
 
 def test_disallowed_attachment_noted(fapp):

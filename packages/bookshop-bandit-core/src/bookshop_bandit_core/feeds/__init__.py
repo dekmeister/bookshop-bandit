@@ -456,7 +456,9 @@ def _photo(app: App, att, location: str | None, source: str, tag_specs: list[str
         p = Path(tmp) / f"attachment{suffix}"
         p.write_bytes(att.data())
         res = prep(app, p, location=location, queue=True, source=source, tags=tag_specs)
-    return [res["task_id"]]
+    # classical: one read_regions task; tiles: one read_tile task per tile. Both are
+    # de-duplicated by photo, so a retried message gets the same tasks back.
+    return res["task_ids"] if "task_ids" in res else [res["task_id"]]
 
 
 def _machine(

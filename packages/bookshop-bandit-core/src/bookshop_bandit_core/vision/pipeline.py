@@ -256,7 +256,20 @@ def prep(
     use_ocr: bool = True,
     force: bool = False,
     tags: list[str] | None = None,
+    pipeline: str | None = None,
 ) -> dict[str, Any]:
+    """Prepare a photo with the pipeline ``pipeline`` or config ``vision.pipeline``:
+    ``classical`` (segmenter, crops and hints for a read_regions task) or ``tiles``
+    (vision/tiles: one read_tile task per tile, always queued)."""
+    pipeline = pipeline or app.config.get("vision.pipeline", "classical")
+    if pipeline == "tiles":
+        from .tiles.pipeline import prep as prep_tiles
+
+        return prep_tiles(
+            app, photo, location=location, audit_id=audit_id, source=source, force=force, tags=tags
+        )
+    if pipeline != "classical":
+        raise UsageError(f"unknown vision pipeline {pipeline!r}: use classical or tiles")
     loc_id = locations.resolve(app, location) if location else None
     row, is_new = normalise_photo(app, Path(photo), source=source, location_id=loc_id)
     out_dir = app.data_dir / "vision" / row["id"]

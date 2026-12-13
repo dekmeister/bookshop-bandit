@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/llm/read_tile.json",
+  "title": "read_tile output",
+  "description": "Every book seen in one tile of a shelf photo: where it is (a 4-corner outline in full-photo pixels, read off the tile's ruler) and what it is (the reading). Tiles overlap; the core merges books seen in several tiles.",
+  "type": "object",
+  "required": [
+    "books"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "books": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "quad",
+          "pose",
+          "box_confidence"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "quad": {
+            "description": "Visible outline of the spine (or the cover, if face-out): 4 corners clockwise from top-left, in full-photo pixels.",
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "pose": {
+            "enum": [
+              "upright",
+              "leaning",
+              "flat",
+              "face_out"
+            ]
+          },
+          "clipped": {
+            "description": "Tile edges the book runs past ([] or absent if wholly inside).",
+            "type": "array",
+            "items": {
+              "enum": [
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "occluded": {
+            "description": "Partly hidden by an object (not by the tile edge).",
+            "type": "boolean"
+          },
+          "box_confidence": {
+            "description": "That this outline is one whole book: not two, not part of one, not a non-book.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "text": {
+            "description": "Visible spine text as written, short; '' if none legible.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "series": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher_mark": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "description": "Confidence in the reading (title and authors), as for read_regions.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "unreadable": {
+            "description": "Why the book could not be read in this tile.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notes": {
+      "description": "Anything odd: unsure areas, things skipped. Not used by the core.",
+      "type": "string"
+    },
+    "skipped": {
+      "description": "Areas that may hold books you did not mark (could not separate them, hidden, unsure): an outline and why. They are shown to the reviewer.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "quad",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "quad": {
+            "$ref": "#/properties/books/items/properties/quad"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

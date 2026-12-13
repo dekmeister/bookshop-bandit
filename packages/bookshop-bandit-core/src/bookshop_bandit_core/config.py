@@ -38,7 +38,25 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "lease_seconds": 1800,
         "max_tasks_per_run": 20,
     },
-    "vision": {"ocr": "tesseract", "sheet_size": 10, "barcode": True},
+    "vision": {
+        "pipeline": "classical",  # or "tiles": LLM-read overlapping tiles (vision/tiles)
+        "ocr": "tesseract",
+        "sheet_size": 10,
+        "barcode": True,
+        # tiles pipeline: rendered tile size and overlap (px), ruler border, and the long
+        # side photos are scaled to for tiling (coordinates stay in full-photo pixels).
+        # review: auto (a review_tiles task when anything is flagged), always or never;
+        # at most review_patches close-ups of review_patch px.
+        "tiles": {
+            "size": 1760,
+            "overlap": 400,
+            "ruler": 48,
+            "max_side": 4032,
+            "review": "auto",
+            "review_patches": 8,
+            "review_patch": 1100,
+        },
+    },
     "covers": {"download": False},
     "publish": {"auto": False, "outputs": []},
     "feeds": {},

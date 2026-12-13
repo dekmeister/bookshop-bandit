@@ -5,6 +5,7 @@ which provider ran."""
 from __future__ import annotations
 
 import json
+from importlib import import_module
 from typing import Any, Callable
 
 from . import schemas, timeutil
@@ -12,7 +13,21 @@ from .app import App
 from .errors import NotFound, UsageError, ValidationError
 from .ids import uuid7
 
-KINDS = ("read_regions", "parse_text", "parse_correction", "audit_match")
+KINDS = (
+    "read_regions",
+    "read_tile",
+    "review_tiles",
+    "parse_text",
+    "parse_correction",
+    "audit_match",
+)
+# Modules that register a kind's preparer and applier, imported when such a task is submitted
+# (read_tile's needs OpenCV, which the core does not import otherwise).
+APPLIER_MODULES = {
+    "parse_correction": "bookshop_bandit_core.reports",
+    "read_tile": "bookshop_bandit_core.vision.tiles.pipeline",
+    "review_tiles": "bookshop_bandit_core.vision.tiles.pipeline",
+}
 APPLIERS: dict[str, Callable[..., dict[str, Any]]] = {}
 PREPARERS: dict[str, Callable[[App, dict[str, Any], dict[str, Any]], Any]] = {}
 
@@ -168,6 +183,27 @@ def claim(
     return _view(row)
 
 
+def claim_all(
+    app: App, provider: str, *, kind: str | None = None, interactive: bool = True
+) -> list[dict[str, Any]]:
+    """Claim every claimable task (of ``kind``), for handing out to parallel workers.
+    Returns short entries without inputs: each worker reads its own with ``get``."""
+    out: list[dict[str, Any]] = []
+    while True:
+        t = claim(app, provider, kind=kind, interactive=interactive, exclude={x["id"] for x in out})
+        if not t:
+            return out
+        inp = t["input"]
+        out.append(
+            {
+                "id": t["id"],
+                "kind": t["kind"],
+                "lease_until": t["lease_until"],
+                **{k: inp[k] for k in ("photo_id", "tile") if isinstance(inp.get(k), str)},
+            }
+        )
+
+
 def submit(app: App, task_id: str, output: Any, *, provider: str | None = None) -> dict[str, Any]:
     """Validate an output, then mark the task done and apply the output as one transaction.
 
@@ -175,8 +211,6 @@ def submit(app: App, task_id: str, output: Any, *, provider: str | None = None) 
     ``tasks next``, the GUI or the feeds. The status is checked again under the lock: of two
     submits of one task, only the first applies.
     """
-    from . import reports  # noqa: F401 - registers the parse_correction applier
-
     row = app.db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,))
     if not row:
         raise NotFound(f"no task {task_id}")
@@ -190,6 +224,8 @@ def submit(app: App, task_id: str, output: Any, *, provider: str | None = None) 
             data={"errors": errs[:20], "task_id": task_id},
         )
     kind, payload = row["kind"], json.loads(row["input"])
+    if kind in APPLIER_MODULES:
+        import_module(APPLIER_MODULES[kind])
     extra = {"prepared": PREPARERS[kind](app, payload, output)} if kind in PREPARERS else {}
     with app.write() as db:
         row = db.one("SELECT * FROM llm_tasks WHERE id = ?", (task_id,))

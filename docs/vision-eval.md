@@ -32,6 +32,20 @@ recall nor against a box that finds it.
 
 Keep real photos and labels out of the repo: they show people's homes.
 
+### Starting from the LLM tiles
+
+Labelling every book by hand is slow. Photos read by the tiles pipeline already have an
+outline and a reading for each book:
+
+```sh
+bookshop-bandit vision labels PHOTO_ID [PHOTO_ID …] --out eval/
+```
+
+This copies each photo into `eval/` and replaces its entry in `labels.json`. Each region
+also carries its 4-corner `quad`. Entries are marked `"reviewed": false`: correct the
+boxes (missed books, guesses, merged spines), then set `"reviewed": true`. Only reviewed
+entries count as ground truth, for scoring and for training a learned segmenter.
+
 ## Scoring
 
 A box matches a labelled book when they overlap by 0.6 of the smaller and the

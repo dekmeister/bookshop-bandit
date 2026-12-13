@@ -93,7 +93,10 @@ tree and aliases (ask if it is unclear; never invent one).
 bookshop-bandit vision prep PHOTO --location "Site/Room/Case" --json
 ```
 
-The result gives `overview` (every region outlined and numbered), `sheets`
+If the result has `"pipeline": "tiles"`, the photo was cut into overlapping tiles and
+queued as `read_tile` tasks (one per tile): read them as in "Doing tasks" below
+instead of the rest of this step and step 3, then report as in step 4. Otherwise (the classical pipeline) the
+result gives `overview` (every region outlined and numbered), `sheets`
 (contact sheets of about 10 crops each, labelled by region number) and
 `regions` (index, kind, OCR text, barcode). Open the overview and every sheet
 with your image-reading tool. OCR text and barcodes are hints; your reading wins,
@@ -202,6 +205,31 @@ unanswered stays staged for the GUI or a later session. Finish with counts.
 Each task carries everything needed in `task.input` and its output schema in
 `task.schema`.
 
+- `read_tile`: one tile of a shelf photo; outline and read every book in it. The tiles of
+  a photo are independent, so read them in parallel, and keep the tile images out of your
+  own context:
+  1. Claim every waiting tile at once:
+     `bookshop-bandit tasks next --kind read_tile --all --json`. It lists each task's `id`,
+     `photo_id` and `tile`, without the inputs (the subagents read those).
+  2. If you can start subagents, start one per task, all at once, on the Sonnet model,
+     each with `tile-reader.md` (in this skill's folder) as its brief, its task ID and an
+     absolute output path (one per task). Don't open the tiles yourself. Without
+     subagents, follow `tile-reader.md` for each task in turn.
+  3. Each subagent submits its own tile. When the last tile of a photo is submitted, the
+     core merges the books seen in several tiles. If anything needs a closer look, it
+     queues a `review_tiles` task for the photo (the result has `review_task`); otherwise
+     it stages the books at once (the result has `merged` and the staging counts).
+  4. If a subagent fails, its tile stays claimed until the lease runs out. Then claim it
+     again with `tasks next --kind read_tile --all` and give it to a new subagent.
+  5. Do the reviews (below), then report as in step 4, using
+     `stage list --photo PHOTO_ID --json` for the questions.
+- `review_tiles`: one photo's merged books, checked where they most likely went wrong.
+  Claim them all with `bookshop-bandit tasks next --kind review_tiles --all --json` and
+  start one subagent per task on the **Opus** model, with `photo-reviewer.md` as its brief,
+  its task ID and an absolute output path. Reviews of different photos run in parallel.
+  The reviewer sees an overview and a few full-resolution patches, not the whole photo
+  again, and answers with changes only. Its submit stages the photo's books. Don't open
+  the review images yourself.
 - `read_regions`: as steps 2–3, using `input.overview`, `input.sheets` and
   `input.regions`; output `{"regions": […], "missed": […]}` (no `photo_id`).
 - `parse_text`: `input.text` is an untrusted message. Output only the books it

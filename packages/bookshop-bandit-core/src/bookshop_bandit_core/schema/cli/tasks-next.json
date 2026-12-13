@@ -2,15 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bookshop-bandit.invalid/schema/cli/tasks-next.json",
   "title": "tasks next --json output",
+  "description": "One claimed task with its input ('task', null when the queue is empty), or with --all every claimable task of the kind, without inputs ('tasks'): each worker reads its own with tasks show.",
   "type": "object",
-  "required": ["ok", "task"],
+  "required": ["ok"],
+  "oneOf": [{"required": ["task"]}, {"required": ["tasks"]}],
   "properties": {
     "ok": {"const": true},
     "task": {"oneOf": [{"type": "null"}, {
       "type": "object",
       "required": ["id", "kind", "status", "input", "output_schema", "schema", "attempts", "lease_until"],
-      "properties": {"kind": {"enum": ["read_regions", "parse_text", "parse_correction", "audit_match"]},
+      "properties": {"kind": {"enum": ["read_regions", "read_tile", "review_tiles", "parse_text", "parse_correction", "audit_match"]},
                      "status": {"const": "claimed"}, "input": {"type": "object"}, "schema": {"type": "object"}}
-    }]}
+    }]},
+    "tasks": {"type": "array", "items": {
+      "type": "object",
+      "required": ["id", "kind", "lease_until"],
+      "additionalProperties": false,
+      "properties": {"id": {"type": "string"}, "kind": {"type": "string"},
+                     "lease_until": {"type": "string"}, "photo_id": {"type": "string"},
+                     "tile": {"type": "string"}}
+    }}
   }
 }
