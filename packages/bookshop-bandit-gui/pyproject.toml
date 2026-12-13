@@ -1,0 +1,23 @@
+[project]
+name = "bookshop-bandit-gui"
+version = "0.1.0"
+description = "Local desktop editor for a bookshop-bandit catalogue"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "bookshop-bandit-core",
+    "pyside6-essentials>=6.7",
+]
+
+[project.scripts]
+bookshop-bandit-gui = "bookshop_bandit_gui.main:main"
+
+[tool.uv.sources]
+bookshop-bandit-core = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bookshop_bandit_gui"]

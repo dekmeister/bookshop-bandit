@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from merge_fixture import MERGE_NOW, build_artefacts, build_instances
 
-from shelfcat_core import schemas
-from shelfcat_core.merge import merge
+from bookshop_bandit_core import schemas
+from bookshop_bandit_core.merge import merge
 
 FIXTURE_DIR = Path(__file__).parent.parent / "fixtures" / "merge"
 
@@ -18,7 +18,7 @@ FIXTURE_DIR = Path(__file__).parent.parent / "fixtures" / "merge"
 def artefacts(tmp_path_factory):
     import os
 
-    os.environ.setdefault("SHELFCAT_CONFIG_DIR", str(tmp_path_factory.mktemp("cfg")))
+    os.environ.setdefault("BOOKSHOP_BANDIT_CONFIG_DIR", str(tmp_path_factory.mktemp("cfg")))
     apps = build_instances(tmp_path_factory.mktemp("merge"))
     arts = build_artefacts(apps)
     for a in apps.values():

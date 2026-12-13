@@ -1,6 +1,6 @@
 # Agent security
 
-shelfcat is driven by agents that read untrusted input: words on spines,
+bookshop-bandit is driven by agents that read untrusted input: words on spines,
 email bodies, filenames. The core enforces what it can; the rest is set in the
 agent session's permissions.
 
@@ -21,18 +21,18 @@ Interactive sessions: allow only the commands the skills need.
 {
   "permissions": {
     "allow": [
-      "Bash(shelfcat context:*)", "Bash(shelfcat tasks:*)", "Bash(shelfcat vision prep:*)",
-      "Bash(shelfcat stage:*)", "Bash(shelfcat audit:*)", "Bash(shelfcat search:*)",
-      "Bash(shelfcat locations list:*)", "Bash(shelfcat feeds process:*)"
+      "Bash(bookshop-bandit context:*)", "Bash(bookshop-bandit tasks:*)", "Bash(bookshop-bandit vision prep:*)",
+      "Bash(bookshop-bandit stage:*)", "Bash(bookshop-bandit audit:*)", "Bash(bookshop-bandit search:*)",
+      "Bash(bookshop-bandit locations list:*)", "Bash(bookshop-bandit feeds process:*)"
     ]
   }
 }
 ```
 
-`shelfcat feeds release` is left out on purpose: a person should confirm each
+`bookshop-bandit feeds release` is left out on purpose: a person should confirm each
 quarantined message before it is released.
 
 Headless agents (a non-interactive provider started by the timer) handle
 untrusted input with no person watching. Run them with the allow-list above,
 no network tools, no file writes outside a scratch directory, and set
-`SHELFCAT_ACTOR=agent:headless` so their changes are attributable.
+`BOOKSHOP_BANDIT_ACTOR=agent:headless` so their changes are attributable.

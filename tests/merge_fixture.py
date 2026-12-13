@@ -10,10 +10,10 @@ from pathlib import Path
 
 from conftest import make_instance
 
-from shelfcat_core import catalogue as cat
-from shelfcat_core import locations, staging
-from shelfcat_core.app import App
-from shelfcat_core.publish import snapshot
+from bookshop_bandit_core import catalogue as cat
+from bookshop_bandit_core import locations, staging
+from bookshop_bandit_core.app import App
+from bookshop_bandit_core.publish import snapshot
 
 BUILT = {
     "attic": "2026-12-10T00:00:00Z",
@@ -25,15 +25,15 @@ MERGE_NOW = "2026-12-12T00:00:00Z"
 
 @contextmanager
 def fake_now(value: str):
-    old = os.environ.get("SHELFCAT_FAKE_NOW")
-    os.environ["SHELFCAT_FAKE_NOW"] = value
+    old = os.environ.get("BOOKSHOP_BANDIT_FAKE_NOW")
+    os.environ["BOOKSHOP_BANDIT_FAKE_NOW"] = value
     try:
         yield
     finally:
         if old is None:
-            os.environ.pop("SHELFCAT_FAKE_NOW", None)
+            os.environ.pop("BOOKSHOP_BANDIT_FAKE_NOW", None)
         else:
-            os.environ["SHELFCAT_FAKE_NOW"] = old
+            os.environ["BOOKSHOP_BANDIT_FAKE_NOW"] = old
 
 
 def _manual(app: App, title: str, author: str, year: int, loc: str) -> None:

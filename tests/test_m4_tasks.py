@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from shelfcat_core import llm, locations, tasks
-from shelfcat_core.errors import ValidationError
+from bookshop_bandit_core import llm, locations, tasks
+from bookshop_bandit_core.errors import ValidationError
 
 
 def test_claim_lease_and_expiry(app, monkeypatch):
@@ -14,7 +14,7 @@ def test_claim_lease_and_expiry(app, monkeypatch):
     assert t["id"] == tid and t["status"] == "claimed" and t["attempts"] == 1
     assert t["schema"]["title"] == "parse_text output"
     assert tasks.claim(app, "interactive") is None  # leased
-    monkeypatch.setenv("SHELFCAT_FAKE_NOW", "2099-01-01T00:00:00Z")
+    monkeypatch.setenv("BOOKSHOP_BANDIT_FAKE_NOW", "2099-01-01T00:00:00Z")
     assert tasks.claim(app, "interactive")["id"] == tid  # lease expired
 
 
@@ -81,7 +81,7 @@ def test_interactive_provider_does_nothing_in_run(app):
 
 
 def test_read_regions_schema_variants(app):
-    from shelfcat_core import schemas
+    from bookshop_bandit_core import schemas
 
     ok = {
         "regions": [

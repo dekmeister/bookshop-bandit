@@ -6,7 +6,7 @@ target plugins push the files. Privacy is enforced once, in the snapshot.
 ## policy.toml
 
 ```toml
-[tables]            # table defaults; rows override with `shelfcat set-visibility ID public|private|default`
+[tables]            # table defaults; rows override with `bookshop-bandit set-visibility ID public|private|default`
 works = "public"
 editions = "public"
 authors = "public"
@@ -39,13 +39,13 @@ left out of a work's author list and are never used to build match keys.
 
 ```toml
 [publish]
-auto = false        # `shelfcat run` builds a preview and diff; pushing needs `shelfcat publish` or auto = true
+auto = false        # `bookshop-bandit run` builds a preview and diff; pushing needs `bookshop-bandit publish` or auto = true
 
 [[publish.outputs]]
 name = "nfs"
 format = "json"
 target = "rsync:nfs:/instances/attic/"
-ssh_key = "~/.ssh/shelfcat_publish"   # restrict this key to one path on the server
+ssh_key = "~/.ssh/bookshop_bandit_publish"   # restrict this key to one path on the server
 
 [[publish.outputs]]
 name = "local-copy"
@@ -53,7 +53,7 @@ format = "json"
 target = "local:/srv/www/instances/attic"
 ```
 
-`shelfcat publish --dry-run` builds `data/publish/preview/<name>/` and a diff
+`bookshop-bandit publish --dry-run` builds `data/publish/preview/<name>/` and a diff
 against the last push. Targets write to temporary names and rename, manifest
 last; rsync uses `--delay-updates`.
 
@@ -61,5 +61,5 @@ last; rsync uses `--delay-updates`.
 
 `catalogue.json` follows `schema/public/public.schema.json`; `manifest.json`
 carries the instance block and the SHA-256 of each file. The viewer's merge
-rules are implemented in `shelfcat_core.merge` and exercised by
+rules are implemented in `bookshop_bandit_core.merge` and exercised by
 `fixtures/merge/`.

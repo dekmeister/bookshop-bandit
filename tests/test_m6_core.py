@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from shelfcat_core import catalogue, locations, staging
-from shelfcat_core.errors import ProviderError, UsageError
-from shelfcat_core.staging import IngestInput
+from bookshop_bandit_core import catalogue, locations, staging
+from bookshop_bandit_core.errors import ProviderError, UsageError
+from bookshop_bandit_core.staging import IngestInput
 
 
 @pytest.fixture

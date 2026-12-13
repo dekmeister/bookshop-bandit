@@ -6,8 +6,8 @@ import json
 
 import cv2
 
-from shelfcat_core import schemas
-from shelfcat_core.vision.synthetic import make_shelf
+from bookshop_bandit_core import schemas
+from bookshop_bandit_core.vision.synthetic import make_shelf
 
 
 def check(name, data):

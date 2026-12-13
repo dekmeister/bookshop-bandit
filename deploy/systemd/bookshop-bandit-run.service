@@ -1,0 +1,12 @@
+[Unit]
+Description=bookshop-bandit batch run (feeds, lookups, LLM tasks, publish preview, reports)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Point at this host's instance; secrets come from the instance or ~/.config/bookshop-bandit/secrets.toml
+Environment=BOOKSHOP_BANDIT_INSTANCE=%h/.local/share/bookshop-bandit
+Environment=BOOKSHOP_BANDIT_ACTOR=timer
+ExecStart=%h/.local/bin/bookshop-bandit run --json
+Nice=10

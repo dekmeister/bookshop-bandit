@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/llm/audit_match.json",
+  "title": "audit_match output (M7, reserved)",
+  "type": "object",
+  "required": ["matches"],
+  "properties": {
+    "matches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["index"],
+        "properties": {
+          "index": {"type": "integer"},
+          "copy_id": {"type": ["string", "null"]},
+          "title": {"type": "string"}
+        }
+      }
+    }
+  }
+}

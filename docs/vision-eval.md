@@ -47,7 +47,7 @@ kept so earlier numbers can be compared.
 ## Running
 
 ```sh
-shelfcat vision eval eval/ --json        # add --ocr to include OCR in the run
+bookshop-bandit vision eval eval/ --json        # add --ocr to include OCR in the run
 ```
 
 Reports segmentation recall and precision, barcode accuracy, and with readings

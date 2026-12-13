@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/cli/search.json",
+  "title": "search --json output",
+  "type": "object",
+  "required": ["ok", "results"],
+  "properties": {
+    "ok": {"const": true},
+    "results": {"type": "array", "items": {
+      "type": "object", "required": ["number", "work_id", "title", "authors", "editions"],
+      "properties": {"editions": {"type": "array", "items": {
+        "type": "object", "required": ["id", "isbn13", "copies"],
+        "properties": {"copies": {"type": "array", "items": {
+          "type": "object", "required": ["id", "status", "location"]}}}}}}}}
+  }
+}

@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from shelfcat_core.db import Database
-from shelfcat_core.errors import LockHeld
-from shelfcat_core.ids import is_uuid7, uuid7
-from shelfcat_core.isbn import isbn13_to_10, normalise_isbn
-from shelfcat_core.normalise import (
+from bookshop_bandit_core.db import Database
+from bookshop_bandit_core.errors import LockHeld
+from bookshop_bandit_core.ids import is_uuid7, uuid7
+from bookshop_bandit_core.isbn import isbn13_to_10, normalise_isbn
+from bookshop_bandit_core.normalise import (
     normalise_person,
     normalise_publisher,
     sort_name,

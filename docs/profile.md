@@ -1,7 +1,7 @@
 # Instance profile
 
 Skills are generic; household specifics live in two files in the instance
-directory (or `~/.config/shelfcat/`), returned by `shelfcat context --json`.
+directory (or `~/.config/bookshop-bandit/`), returned by `bookshop-bandit context --json`.
 
 ## profile.toml (structured)
 

@@ -7,11 +7,11 @@ import json
 import httpx
 import pytest
 
-from shelfcat_core import locations, reports, staging
-from shelfcat_core.app import App
-from shelfcat_core.errors import NotFound, UsageError
-from shelfcat_core.feeds import process, release
-from shelfcat_core.feeds.jmap import verify
+from bookshop_bandit_core import locations, reports, staging
+from bookshop_bandit_core.app import App
+from bookshop_bandit_core.errors import NotFound, UsageError
+from bookshop_bandit_core.feeds import process, release
+from bookshop_bandit_core.feeds.jmap import verify
 
 ACCOUNT = "u1"
 BOXES = [
@@ -130,7 +130,7 @@ class FakeJmap:
 
 @pytest.fixture
 def japp(root, monkeypatch):
-    monkeypatch.setenv("SHELFCAT_JMAP_TOKEN", "tok")
+    monkeypatch.setenv("BOOKSHOP_BANDIT_JMAP_TOKEN", "tok")
     (root / "config.toml").write_text((root / "config.toml").read_text() + """
 [feeds.mail]
 plugin = "jmap"

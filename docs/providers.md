@@ -3,10 +3,10 @@
 A book provider looks books up in one source: an ISBN to an edition, and a title and
 author to candidate books. Open Library, Google Books and the offline `fixture`
 provider are built in. Others, such as Trove, plug in through the
-`shelfcat.providers` entry-point group with no change to the core.
+`bookshop_bandit.providers` entry-point group with no change to the core.
 
-The port is in `shelfcat_core.providers.base`; the HTTP helper is in
-`shelfcat_core.providers.http`.
+The port is in `bookshop_bandit_core.providers.base`; the HTTP helper is in
+`bookshop_bandit_core.providers.http`.
 
 ## How the core uses providers
 
@@ -34,7 +34,7 @@ region = "nsw"                  # anything else is the plugin's own setting
 ```
 
 ```toml
-# secrets.toml (mode 600), or SHELFCAT_TROVE_API_KEY
+# secrets.toml (mode 600), or BOOKSHOP_BANDIT_TROVE_API_KEY
 [trove]
 api_key = "..."
 ```
@@ -109,15 +109,15 @@ data = self.http.get_json(url, {"q": q, "key": self.key}, redact={"key"})  # Non
 
 `min_interval` is the source's own pace in seconds; `providers.min_interval` overrides
 it. `redact` keeps secrets out of the cache key. `user_agent(...)` gives
-`shelfcat/<version>` with any comments in brackets; send only what the source asks for.
+`bookshop-bandit/<version>` with any comments in brackets; send only what the source asks for.
 
 ## Example
 
 ```python
 """A provider for a made-up JSON API, in its own package."""
 
-from shelfcat_core.providers.base import AuthorRef, Candidate
-from shelfcat_core.providers.http import CachedHttp, user_agent
+from bookshop_bandit_core.providers.base import AuthorRef, Candidate
+from bookshop_bandit_core.providers.http import CachedHttp, user_agent
 
 API = "https://books.example.org/api/search"
 
@@ -155,8 +155,8 @@ class ExampleBooks:
 Register it in the plugin package's `pyproject.toml`:
 
 ```toml
-[project.entry-points."shelfcat.providers"]
-examplebooks = "shelfcat_examplebooks:ExampleBooks"
+[project.entry-points."bookshop_bandit.providers"]
+examplebooks = "bookshop_bandit_examplebooks:ExampleBooks"
 ```
 
 then add `"examplebooks"` to `providers.order`.

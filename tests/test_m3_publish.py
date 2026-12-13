@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from shelfcat_core import catalogue as cat
-from shelfcat_core import instance as core_instance
-from shelfcat_core import locations, schemas, staging, tags
-from shelfcat_core.app import App
-from shelfcat_core.merge import merge
-from shelfcat_core.plugins import available
-from shelfcat_core.publish import service, snapshot
-from shelfcat_core.publish.service import publish
+from bookshop_bandit_core import catalogue as cat
+from bookshop_bandit_core import instance as core_instance
+from bookshop_bandit_core import locations, schemas, staging, tags
+from bookshop_bandit_core.app import App
+from bookshop_bandit_core.merge import merge
+from bookshop_bandit_core.plugins import available
+from bookshop_bandit_core.publish import service, snapshot
+from bookshop_bandit_core.publish.service import publish
 
 SENTINEL = "ZZSENTINEL"
 
@@ -222,7 +222,7 @@ def test_leak_test_all_publishers(root, tmp_path):
     a = App.open(root)
     snap = snapshot.build(a)
     assert snap["counts"]["works"] >= 2  # the public content is really there
-    names = sorted(available("shelfcat.publishers"))
+    names = sorted(available("bookshop_bandit.publishers"))
     assert "json" in names
     for name in names:
         out = {"name": f"leak-{name}", "format": name}

@@ -2,7 +2,7 @@
 
 Published artefacts (`catalogue.json` shape, schema 1.0.0) from three
 instances, the viewer's `instances.json`, and the result of the reference merge
-(`shelfcat_core.merge.merge`, run with now = 2026-12-12T00:00:00Z).
+(`bookshop_bandit_core.merge.merge`, run with now = 2026-12-12T00:00:00Z).
 Regenerate with `uv run python scripts/make_merge_fixture.py`.
 
 | Case | Where |

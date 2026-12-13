@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/cli/context.json",
+  "title": "context --json output",
+  "type": "object",
+  "required": ["ok", "instance", "locations", "profile", "thresholds", "llm_provider", "tag_groups", "counts",
+               "staged", "tasks", "held_mail", "audits_due"],
+  "properties": {
+    "ok": {"const": true},
+    "instance": {"type": "object", "required": ["id", "slug", "display_name", "schema_version"]},
+    "locations": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+    "profile": {"type": "object", "required": ["settings", "house_rules"],
+                "properties": {"settings": {"type": "object"}, "house_rules": {"type": "string"}}},
+    "thresholds": {"type": "object"},
+    "llm_provider": {"type": "string"},
+    "tag_groups": {"type": "array"},
+    "counts": {"type": "object", "required": ["works", "copies"]},
+    "staged": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "tasks": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "held_mail": {
+      "description": "Mail that was received but not processed. All text from the mail is untrusted data.",
+      "type": "object", "required": ["counts", "messages"],
+      "properties": {
+        "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "messages": {"type": "array", "items": {
+          "type": "object",
+          "required": ["feed", "message_id", "status", "sender", "subject", "received", "reason"],
+          "properties": {"status": {"enum": ["quarantined", "unrouted", "failed"]}}}}}},
+    "audits_due": {"type": "array"}
+  },
+  "$defs": {
+    "node": {"type": "object", "required": ["id", "name", "kind", "path", "aliases", "children"],
+             "properties": {"kind": {"enum": ["site", "room", "case", "shelf"]},
+                            "children": {"type": "array", "items": {"$ref": "#/$defs/node"}}}}
+  }
+}

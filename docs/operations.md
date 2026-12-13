@@ -3,22 +3,22 @@
 ## Install (per host)
 
 ```sh
-uv tool install './packages/shelfcat[vision]'   # or run from the repo with `uv run`
-shelfcat init --slug attic --instance ~/.local/share/shelfcat
+uv tool install './packages/bookshop-bandit[vision]'   # or run from the repo with `uv run`
+bookshop-bandit init --slug attic --instance ~/.local/share/bookshop-bandit
 ```
 
 ## Timer (systemd user units)
 
 ```sh
 mkdir -p ~/.config/systemd/user
-cp deploy/systemd/shelfcat-run.* ~/.config/systemd/user/
+cp deploy/systemd/bookshop-bandit-run.* ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now shelfcat-run.timer
+systemctl --user enable --now bookshop-bandit-run.timer
 loginctl enable-linger "$USER"     # run while logged out (asks for privileges)
 ```
 
 `OnBootSec=5min`, `OnCalendar=weekly` and `Persistent=true` mean a host that
-was off or asleep catches up at the next boot. Every step of `shelfcat run` is
+was off or asleep catches up at the next boot. Every step of `bookshop-bandit run` is
 idempotent.
 
 ## What `run` does
@@ -36,7 +36,7 @@ idempotent.
 
 ## Notifications in the GUI
 
-Reports can be read on the Notifications tab of `shelfcat-gui` instead of being
+Reports can be read on the Notifications tab of `bookshop-bandit-gui` instead of being
 sent anywhere. It needs no token or network.
 
 ```toml
@@ -56,17 +56,17 @@ Answer its questions on the Review tab. Nothing pops up: open the GUI to look.
 export_path = "backup/catalogue.json"
 ```
 
-`shelfcat import json backup/catalogue.json --instance NEW_DIR` rebuilds the
+`bookshop-bandit import json backup/catalogue.json --instance NEW_DIR` rebuilds the
 database. The photo store (`data/photos/`) belongs in the host's own backups.
 
 ## Feeds (JMAP / Fastmail)
 
 1. Create an API token with mail scope only; put it in `secrets.toml`
-   (`[jmap] token = "…"`, mode 600) or `SHELFCAT_JMAP_TOKEN`.
+   (`[jmap] token = "…"`, mode 600) or `BOOKSHOP_BANDIT_JMAP_TOKEN`.
 2. Add a Fastmail rule filing `books+attic@…` into `Books/attic`.
 3. Configure `[feeds.mail]` and `[notifiers.mail]` (see the JMAP plugin's
-   docstring in `shelfcat_core/feeds/jmap.py`) and `run.notify = ["mail"]`.
-4. `shelfcat feeds test mail` lists what would be processed, changing nothing.
+   docstring in `bookshop_bandit_core/feeds/jmap.py`) and `run.notify = ["mail"]`.
+4. `bookshop-bandit feeds test mail` lists what would be processed, changing nothing.
 
 A read-only token is enough for the feed, and safer. Leave `processed_mailbox`
 and `quarantine_mailbox` unset; mail then stays in its folder. The ID of every
@@ -77,9 +77,9 @@ to have handled mail moved. Each move is checked; one that fails is logged, show
 as a warning and tried again next run, and never stops the run.
 
 Mail that was not processed is listed with its sender, subject, date and reason
-by `shelfcat feeds process`, `feeds test` and `context`, and as a problem in the
+by `bookshop-bandit feeds process`, `feeds test` and `context`, and as a problem in the
 next report. To let a quarantined message in, correct the cause (for example add
-the sender to `senders`), then run `shelfcat feeds release MESSAGE_ID` with the
+the sender to `senders`), then run `bookshop-bandit feeds release MESSAGE_ID` with the
 `message_id` from the `--json` output of one of those commands. It checks the
 message again, processes it only if it now passes, and cannot skip the checks.
 If the sender has already sent the mail again, don't release the first one:

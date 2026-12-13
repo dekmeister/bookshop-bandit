@@ -6,12 +6,12 @@ import json
 
 import pytest
 
-from shelfcat_core import catalogue as cat
-from shelfcat_core import export, locations, tags
-from shelfcat_core.app import App
-from shelfcat_core.errors import NeedsInput, NotFound, UsageError
-from shelfcat_core.ids import is_uuid7
-from shelfcat_core.providers.base import AuthorRef, Candidate
+from bookshop_bandit_core import catalogue as cat
+from bookshop_bandit_core import export, locations, tags
+from bookshop_bandit_core.app import App
+from bookshop_bandit_core.errors import NeedsInput, NotFound, UsageError
+from bookshop_bandit_core.ids import is_uuid7
+from bookshop_bandit_core.providers.base import AuthorRef, Candidate
 
 
 @pytest.fixture

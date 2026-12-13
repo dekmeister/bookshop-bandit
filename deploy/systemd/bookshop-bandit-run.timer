@@ -1,0 +1,11 @@
+[Unit]
+Description=Run bookshop-bandit weekly and shortly after boot (catches up after sleep)
+
+[Timer]
+OnBootSec=5min
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

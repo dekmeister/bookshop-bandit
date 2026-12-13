@@ -1,7 +1,7 @@
 [project]
-name = "shelfcat-workspace"
+name = "bookshop-bandit-workspace"
 version = "0.1.0"
-description = "Workspace root for shelfcat (working name)"
+description = "Workspace root for bookshop-bandit"
 requires-python = ">=3.12"
 license = "MIT"
 
@@ -12,17 +12,17 @@ package = false
 members = ["packages/*"]
 
 [tool.uv.sources]
-shelfcat-core = { workspace = true }
-shelfcat = { workspace = true }
-shelfcat-gui = { workspace = true }
+bookshop-bandit-core = { workspace = true }
+bookshop-bandit = { workspace = true }
+bookshop-bandit-gui = { workspace = true }
 
 [dependency-groups]
 dev = [
     "pytest>=8",
     "black>=24",
-    "shelfcat-core",
-    "shelfcat[vision]",
-    "shelfcat-gui",
+    "bookshop-bandit-core",
+    "bookshop-bandit[vision]",
+    "bookshop-bandit-gui",
 ]
 
 [tool.pytest.ini_options]

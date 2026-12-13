@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from shelfcat_cli.main import app as typer_app
-from shelfcat_cli.main import main
+from bookshop_bandit_cli.main import app as typer_app
+from bookshop_bandit_cli.main import main
 
 
 def leaf_commands(typer_app):
@@ -54,7 +54,7 @@ def test_exit_codes(cli):
 
 
 def test_lock_held_exit_code(cli, root):
-    from shelfcat_core.db import Database
+    from bookshop_bandit_core.db import Database
 
     holder = Database(root / "catalogue.sqlite")
     with holder.write():

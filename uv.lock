@@ -4,10 +4,10 @@ requires-python = ">=3.12"
 
 [manifest]
 members = [
-    "shelfcat",
-    "shelfcat-core",
-    "shelfcat-gui",
-    "shelfcat-workspace",
+    "bookshop-bandit",
+    "bookshop-bandit-core",
+    "bookshop-bandit-gui",
+    "bookshop-bandit-workspace",
 ]
 
 [[package]]
@@ -760,31 +760,31 @@ wheels = [
 ]
 
 [[package]]
-name = "shelfcat"
+name = "bookshop-bandit"
 version = "0.1.0"
-source = { editable = "packages/shelfcat" }
+source = { editable = "packages/bookshop-bandit" }
 dependencies = [
-    { name = "shelfcat-core" },
+    { name = "bookshop-bandit-core" },
     { name = "typer" },
 ]
 
 [package.optional-dependencies]
 vision = [
-    { name = "shelfcat-core", extra = ["vision"] },
+    { name = "bookshop-bandit-core", extra = ["vision"] },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "shelfcat-core", editable = "packages/shelfcat-core" },
-    { name = "shelfcat-core", extras = ["vision"], marker = "extra == 'vision'", editable = "packages/shelfcat-core" },
+    { name = "bookshop-bandit-core", editable = "packages/bookshop-bandit-core" },
+    { name = "bookshop-bandit-core", extras = ["vision"], marker = "extra == 'vision'", editable = "packages/bookshop-bandit-core" },
     { name = "typer", specifier = ">=0.12" },
 ]
 provides-extras = ["vision"]
 
 [[package]]
-name = "shelfcat-core"
+name = "bookshop-bandit-core"
 version = "0.1.0"
-source = { editable = "packages/shelfcat-core" }
+source = { editable = "packages/bookshop-bandit-core" }
 dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
@@ -814,22 +814,22 @@ requires-dist = [
 provides-extras = ["vision"]
 
 [[package]]
-name = "shelfcat-gui"
+name = "bookshop-bandit-gui"
 version = "0.1.0"
-source = { editable = "packages/shelfcat-gui" }
+source = { editable = "packages/bookshop-bandit-gui" }
 dependencies = [
     { name = "pyside6-essentials" },
-    { name = "shelfcat-core" },
+    { name = "bookshop-bandit-core" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "pyside6-essentials", specifier = ">=6.7" },
-    { name = "shelfcat-core", editable = "packages/shelfcat-core" },
+    { name = "bookshop-bandit-core", editable = "packages/bookshop-bandit-core" },
 ]
 
 [[package]]
-name = "shelfcat-workspace"
+name = "bookshop-bandit-workspace"
 version = "0.1.0"
 source = { virtual = "." }
 
@@ -837,9 +837,9 @@ source = { virtual = "." }
 dev = [
     { name = "black" },
     { name = "pytest" },
-    { name = "shelfcat", extra = ["vision"] },
-    { name = "shelfcat-core" },
-    { name = "shelfcat-gui" },
+    { name = "bookshop-bandit", extra = ["vision"] },
+    { name = "bookshop-bandit-core" },
+    { name = "bookshop-bandit-gui" },
 ]
 
 [package.metadata]
@@ -848,9 +848,9 @@ dev = [
 dev = [
     { name = "black", specifier = ">=24" },
     { name = "pytest", specifier = ">=8" },
-    { name = "shelfcat", extras = ["vision"], editable = "packages/shelfcat" },
-    { name = "shelfcat-core", editable = "packages/shelfcat-core" },
-    { name = "shelfcat-gui", editable = "packages/shelfcat-gui" },
+    { name = "bookshop-bandit", extras = ["vision"], editable = "packages/bookshop-bandit" },
+    { name = "bookshop-bandit-core", editable = "packages/bookshop-bandit-core" },
+    { name = "bookshop-bandit-gui", editable = "packages/bookshop-bandit-gui" },
 ]
 
 [[package]]

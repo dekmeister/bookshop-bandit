@@ -5,12 +5,12 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from shelfcat_core import plugins, providers, staging
-from shelfcat_core.app import App
-from shelfcat_core.errors import ProviderError, UsageError
-from shelfcat_core.providers import BatchSearch, Candidate
-from shelfcat_core.providers.googlebooks import GoogleBooks
-from shelfcat_core.providers.openlibrary import OpenLibrary
+from bookshop_bandit_core import plugins, providers, staging
+from bookshop_bandit_core.app import App
+from bookshop_bandit_core.errors import ProviderError, UsageError
+from bookshop_bandit_core.providers import BatchSearch, Candidate
+from bookshop_bandit_core.providers.googlebooks import GoogleBooks
+from bookshop_bandit_core.providers.openlibrary import OpenLibrary
 
 OL_EDITION = {
     "key": "/books/OL28155435M",
@@ -61,7 +61,7 @@ GB_VOLUME = {
 def router(calls):
     def handle(request: httpx.Request) -> httpx.Response:
         calls.append(str(request.url))
-        assert "shelfcat/" in request.headers["user-agent"]
+        assert "bookshop-bandit/" in request.headers["user-agent"]
         path = request.url.path
         if path == "/isbn/9781526622426.json":
             return httpx.Response(200, json=OL_EDITION)
@@ -83,7 +83,7 @@ def router(calls):
 
 @pytest.fixture
 def netapp(root, monkeypatch):
-    monkeypatch.setenv("SHELFCAT_GOOGLEBOOKS_API_KEY", "test-key")
+    monkeypatch.setenv("BOOKSHOP_BANDIT_GOOGLEBOOKS_API_KEY", "test-key")
     (root / "config.toml").write_text(
         '[providers]\norder = ["openlibrary", "googlebooks"]\nmin_interval = 0\n'
         'contact = "books@example.org"\n'
@@ -135,7 +135,7 @@ def test_fallback_not_asked_when_first_provider_answers(netapp):
 
 
 def test_fallback_answers_when_first_provider_fails(netapp, monkeypatch):
-    monkeypatch.setattr("shelfcat_core.providers.http.time.sleep", lambda s: None)
+    monkeypatch.setattr("bookshop_bandit_core.providers.http.time.sleep", lambda s: None)
     failing(netapp, "openlibrary.org", 503)
     assert providers.lookup_isbn(netapp, "9781526622426").provider == "googlebooks"
 
@@ -153,8 +153,8 @@ def test_rate_limited_provider_is_not_retried_and_reported_once(netapp, caplog):
 def test_rate_limited_provider_is_asked_again_after_cooldown(netapp, monkeypatch):
     now = [1000.0]
     # Real timestamps from earlier tests would make pacing sleep against the fake clock
-    monkeypatch.setattr("shelfcat_core.providers.http._last_call", {})
-    monkeypatch.setattr("shelfcat_core.providers.http.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("bookshop_bandit_core.providers.http._last_call", {})
+    monkeypatch.setattr("bookshop_bandit_core.providers.http.time.monotonic", lambda: now[0])
     failing(netapp, "www.googleapis.com", 429)
     google = GoogleBooks(netapp)
     for title, later in (("one", 0), ("two", 899), ("three", 2)):
@@ -188,7 +188,7 @@ def test_search_asks_fallback_when_results_are_not_enough(netapp):
 
 
 def test_missing_google_key_is_flagged_but_not_fatal(netapp, monkeypatch, caplog):
-    monkeypatch.delenv("SHELFCAT_GOOGLEBOOKS_API_KEY")
+    monkeypatch.delenv("BOOKSHOP_BANDIT_GOOGLEBOOKS_API_KEY")
     results = providers.search(netapp, "Piranesi", enough=lambda found: False)
     assert {c.provider for c in results} == {"openlibrary", "googlebooks"}
     assert "key=" not in google_calls(netapp)[0]
@@ -215,7 +215,8 @@ def test_open_library_pace_depends_on_contact(root, contact, interval, caplog):
 def test_redirects_are_paced_too(netapp, monkeypatch):
     paced = []
     monkeypatch.setattr(
-        "shelfcat_core.providers.http.CachedHttp._pace", lambda self, request: paced.append(1)
+        "bookshop_bandit_core.providers.http.CachedHttp._pace",
+        lambda self, request: paced.append(1),
     )
     netapp.override(
         "http",
@@ -239,7 +240,7 @@ def test_network_failure_raises_provider_error(root, monkeypatch):
         raise httpx.ConnectError("offline")
 
     a.override("http", httpx.MockTransport(boom))
-    monkeypatch.setattr("shelfcat_core.providers.http.time.sleep", lambda s: None)
+    monkeypatch.setattr("bookshop_bandit_core.providers.http.time.sleep", lambda s: None)
     with pytest.raises(ProviderError):
         providers.lookup_isbn(a, "9781526622426")
     a.close()
@@ -354,10 +355,12 @@ class NoSearch:
 @pytest.fixture
 def thirdparty(monkeypatch):
     monkeypatch.setitem(
-        plugins.BUILTIN["shelfcat.providers"], "shelflist", "test_m1_providers:ShelfListProvider"
+        plugins.BUILTIN["bookshop_bandit.providers"],
+        "shelflist",
+        "test_m1_providers:ShelfListProvider",
     )
     monkeypatch.setitem(
-        plugins.BUILTIN["shelfcat.providers"], "nosearch", "test_m1_providers:NoSearch"
+        plugins.BUILTIN["bookshop_bandit.providers"], "nosearch", "test_m1_providers:NoSearch"
     )
     ShelfListProvider.built = []
 

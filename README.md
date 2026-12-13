@@ -1,4 +1,4 @@
-# shelfcat (working name)
+# bookshop-bandit
 
 An MIT-licensed, agent-first catalogue of physical books. Each **instance** (a
 home, a laptop, a storage unit) owns one SQLite catalogue and publishes an
@@ -11,9 +11,9 @@ for review notes and the decisions taken where the spec was open.
 
 | Path | What |
 | --- | --- |
-| `packages/shelfcat-core` | Domain model, SQLite storage, services, normaliser, plugin ports |
-| `packages/shelfcat` | The `shelfcat` CLI (Typer), the primary interface for agents |
-| `packages/shelfcat-gui` | `shelfcat-gui`, a local desktop editor (PySide6) |
+| `packages/bookshop-bandit-core` | Domain model, SQLite storage, services, normaliser, plugin ports |
+| `packages/bookshop-bandit` | The `bookshop-bandit` CLI (Typer), the primary interface for agents |
+| `packages/bookshop-bandit-gui` | `bookshop-bandit-gui`, a local desktop editor (PySide6) |
 | `schema/` | JSON Schemas: public artefact, LLM task outputs, CLI shapes |
 | `skills/` | Claude Code skills (`shelf-photo`) and shared material |
 | `docs/` | Operations, agent security, spec notes |
@@ -23,12 +23,12 @@ for review notes and the decisions taken where the spec was open.
 
 ```sh
 uv sync
-export SHELFCAT_INSTANCE=~/books/attic      # or pass --instance PATH
-uv run shelfcat init --slug attic
-uv run shelfcat locations add "Attic/Study/Case 2"
-uv run shelfcat add --isbn 9781526622426 --location "Study/Case 2"
-uv run shelfcat search clarke
-uv run shelfcat context --json
+export BOOKSHOP_BANDIT_INSTANCE=~/books/attic      # or pass --instance PATH
+uv run bookshop-bandit init --slug attic
+uv run bookshop-bandit locations add "Attic/Study/Case 2"
+uv run bookshop-bandit add --isbn 9781526622426 --location "Study/Case 2"
+uv run bookshop-bandit search clarke
+uv run bookshop-bandit context --json
 ```
 
 Every command accepts `--json` (machine output on stdout, logs on stderr) and
@@ -44,12 +44,12 @@ Every command accepts `--json` (machine output on stdout, logs on stderr) and
   policy.toml           visibility defaults and the publish allow-list
   profile.toml          aliases, default tags, skill preferences (structured)
   profile.md            free-text house rules for skills
-  secrets.toml          tokens and keys (mode 600); or SHELFCAT_* env vars
+  secrets.toml          tokens and keys (mode 600); or BOOKSHOP_BANDIT_* env vars
   data/                 photos, vision outputs, publish previews
 ```
 
 Config files are looked up in the instance directory first, then in
-`$SHELFCAT_CONFIG_DIR` (default `~/.config/shelfcat`).
+`$BOOKSHOP_BANDIT_CONFIG_DIR` (default `~/.config/bookshop-bandit`).
 
 ## Status
 

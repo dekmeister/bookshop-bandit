@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/llm/read_regions.json",
+  "title": "read_regions output",
+  "description": "One entry per region index from the manifest. A region is read, unreadable, or split into several books. Books seen between regions go in 'missed'.",
+  "type": "object",
+  "required": [
+    "regions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "regions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "index"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "series": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher_mark": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "unreadable": {
+            "type": "string",
+            "description": "Reason the region could not be read"
+          },
+          "not_a_book": {
+            "type": "boolean",
+            "description": "Bookend, box, ornament: nothing to stage"
+          },
+          "split": {
+            "type": "boolean"
+          },
+          "books": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/book"
+            }
+          },
+          "same_book_as": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Over-split: this region is part of the book in another region"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "title"
+            ]
+          },
+          {
+            "required": [
+              "unreadable"
+            ]
+          },
+          {
+            "required": [
+              "split",
+              "books"
+            ]
+          },
+          {
+            "required": [
+              "not_a_book"
+            ]
+          },
+          {
+            "required": [
+              "same_book_as"
+            ]
+          }
+        ]
+      }
+    },
+    "missed": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/book"
+          }
+        ],
+        "properties": {
+          "after": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "book": {
+      "type": "object",
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "series": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publisher_mark": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "after": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

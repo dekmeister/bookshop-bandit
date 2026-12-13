@@ -1,16 +1,16 @@
-# Desktop editor (`shelfcat-gui`)
+# Desktop editor (`bookshop-bandit-gui`)
 
 A local window for reviewing and correcting by eye. It uses the same core
 services as the CLI, opens no network listener, and every change it can make has
 a CLI equivalent.
 
 ```sh
-uv run shelfcat-gui --instance ~/books/attic     # from the repo
-uv tool install --from ./packages/shelfcat-gui shelfcat-gui
+uv run bookshop-bandit-gui --instance ~/books/attic     # from the repo
+uv tool install --from ./packages/bookshop-bandit-gui bookshop-bandit-gui
 ```
 
 It finds the instance the same way the CLI does (`--instance`,
-`$SHELFCAT_INSTANCE`, then the default directory). Changes appear in the event
+`$BOOKSHOP_BANDIT_INSTANCE`, then the default directory). Changes appear in the event
 log with source `gui`.
 
 | Screen | What it does | Same as |
@@ -41,8 +41,8 @@ looking, a number key does nothing but show you the new list.
 
 ## Structure
 
-`shelfcat_gui/presenters/` is pure Python with one presenter per screen and a
-`Protocol` for its view; `shelfcat_gui/views/` holds the passive Qt widgets.
+`bookshop_bandit_gui/presenters/` is pure Python with one presenter per screen and a
+`Protocol` for its view; `bookshop_bandit_gui/views/` holds the passive Qt widgets.
 Presenters read on the UI thread and send every write or lookup to a single worker
 thread (`runner.py`). A user event is an `on_*` method marked `@action("cli
 command", "--options")` or `@navigation`; `tests/test_m6_parity.py` checks each

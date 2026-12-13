@@ -17,7 +17,7 @@ sys.path.insert(0, str(REPO / "tests"))
 
 from merge_fixture import MERGE_NOW, build_artefacts, build_instances  # noqa: E402
 
-from shelfcat_core.merge import merge  # noqa: E402
+from bookshop_bandit_core.merge import merge  # noqa: E402
 
 
 def dump(path: Path, data) -> None:
@@ -28,7 +28,7 @@ def main() -> None:
     out = REPO / "fixtures" / "merge"
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        os.environ["SHELFCAT_CONFIG_DIR"] = str(Path(tmp) / "no-config")
+        os.environ["BOOKSHOP_BANDIT_CONFIG_DIR"] = str(Path(tmp) / "no-config")
         apps = build_instances(Path(tmp))
         arts = build_artefacts(apps)
         for a in apps.values():

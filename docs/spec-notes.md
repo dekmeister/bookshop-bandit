@@ -22,9 +22,9 @@ what was decided. Items marked **question** need an owner decision.
 5. **Locations need aliases** ("location tree with aliases", `locations alias`)
    but the `locations` table has no aliases column. Added `aliases` (JSON).
 6. **`ingest_items` has no location field.** The location is kept inside `raw`.
-7. **Config location.** The spec puts `profile.toml` in `~/.config/shelfcat/`
+7. **Config location.** The spec puts `profile.toml` in `~/.config/bookshop-bandit/`
    "per instance", which cannot hold two instances on one host. Config files are
-   read from the instance directory first, then `~/.config/shelfcat/`.
+   read from the instance directory first, then `~/.config/bookshop-bandit/`.
 
 ## Decisions where the spec was open
 
@@ -48,7 +48,7 @@ what was decided. Items marked **question** need an owner decision.
 - **Default tags** from the profile: `[location_tags] "Attic/Study" =
   ["owner:alex"]` applies to copies created anywhere under that path; groups
   that don't exist are skipped.
-- **User-Agent** is `shelfcat/<version>`. Open Library also gets
+- **User-Agent** is `bookshop-bandit/<version>`. Open Library also gets
   `providers.contact`, as its API guidance asks, which raises our pace there from
   1 request a second to about 3. Google Books gets `(gzip)`, which it needs to
   compress responses, and no contact. No personal details are sent by default,
@@ -105,7 +105,7 @@ what was decided. Items marked **question** need an owner decision.
 - **`photo_regions.index`** is stored as `idx` (`index` is an SQL keyword).
 - **`photos`** gains `location_id` and `prep_dir`; `llm_tasks` gains `error` and
   `dedupe_key` (one read_regions task per photo).
-- **Schemas** live in the core package (`shelfcat_core/schema/`) so they ship
+- **Schemas** live in the core package (`bookshop_bandit_core/schema/`) so they ship
   with it; the repo's `schema/` is a symlink to them.
 - **Vision**: classical OpenCV, working up from book edges rather than down
   from shelf boards: long straight segments (LSD) on a coarse grid make
@@ -143,7 +143,7 @@ what was decided. Items marked **question** need an owner decision.
   site has no explicit private override.
 - **Manual merge keys** (`link`/`unlink`) are M8; the schema reserves
   `match_keys.manual` and the merger already honours it.
-- **Reference merger** (`shelfcat_core.merge`): the spec's rules as code, for
+- **Reference merger** (`bookshop_bandit_core.merge`): the spec's rules as code, for
   tests and the viewer. Fuzzy matches never join two works from the same
   instance or works with different `ol_work_key`s. Editions with the same
   ISBN from several sources become one edition with per-source holdings.
@@ -175,11 +175,11 @@ what was decided. Items marked **question** need an owner decision.
   last one on that channel (new acceptances, errors, or a different set of
   questions), so weekly runs don't repeat identical mail. "Since the last
   report" is measured by event-log position, not wall-clock time.
-- **Machine messages**: a JSON attachment `{"schema": "shelfcat.stage-add/1",
-  "data": {…}}` is staged directly. Transfers (`shelfcat.transfer/1`) are M8.
+- **Machine messages**: a JSON attachment `{"schema": "bookshop-bandit.stage-add/1",
+  "data": {…}}` is staged directly. Transfers (`bookshop-bandit.transfer/1`) are M8.
 - **Notifiers**: `jmap` and a `file` notifier (writes reports to a folder; handy
   for local runs or a Syncthing folder).
-- **`shelfcat run`** also writes the JSON backup when `backup.export_path` is
+- **`bookshop-bandit run`** also writes the JSON backup when `backup.export_path` is
   set; committing it to git is left to the operator.
 - **Extra commands**: `reports preview`, `reports list`, `stage retry`,
   `tasks show`, `instance rename`, `tags value add`.
@@ -189,7 +189,7 @@ what was decided. Items marked **question** need an owner decision.
 - **Audit screen**: listed under "Editor GUI" but also under M7, and it needs the
   `audit` commands. Left for M7.
 - **Publish preview only previews.** The spec names the screen for what the next
-  snapshot changes; pushing stays a deliberate `shelfcat publish`.
+  snapshot changes; pushing stays a deliberate `bookshop-bandit publish`.
 - **`s` skip is not the answer "skip".** In the GUI `s` leaves an item staged
   (the spec lists a separate `r` reject); the short answer "skip" in a report
   reply or `stage resolve --answer` still rejects. **question:** should the

@@ -8,8 +8,8 @@ import time
 import pytest
 
 # Override, not setdefault: a Wayland or X11 desktop often exports QT_QPA_PLATFORM already.
-# To watch the windows, run with SHELFCAT_TEST_QPA=wayland (or xcb).
-os.environ["QT_QPA_PLATFORM"] = os.environ.get("SHELFCAT_TEST_QPA", "offscreen")
+# To watch the windows, run with BOOKSHOP_BANDIT_TEST_QPA=wayland (or xcb).
+os.environ["QT_QPA_PLATFORM"] = os.environ.get("BOOKSHOP_BANDIT_TEST_QPA", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 
 from PySide6.QtCore import QEventLoop, QMimeData, QPointF, Qt, QTimer
@@ -17,10 +17,10 @@ from PySide6.QtGui import QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from shelfcat_core import catalogue, locations, staging
-from shelfcat_core.app import App
-from shelfcat_core.staging import IngestInput
-from shelfcat_gui.views.widgets import selected_ids, walk
+from bookshop_bandit_core import catalogue, locations, staging
+from bookshop_bandit_core.app import App
+from bookshop_bandit_core.staging import IngestInput
+from bookshop_bandit_gui.views.widgets import selected_ids, walk
 
 
 def spin(ms: int) -> None:
@@ -50,13 +50,13 @@ def places(app):
 
 @pytest.fixture
 def window(qt, app, places, root, monkeypatch):
-    from shelfcat_gui.window import MainWindow
+    from bookshop_bandit_gui.window import MainWindow
 
     def unexpected(*args):
         raise AssertionError(f"unexpected dialog: {args}")
 
     for name in ("confirm", "ask_text", "choose", "edit_form"):  # modal: would hang the test
-        monkeypatch.setattr(f"shelfcat_gui.views.widgets.Screen.{name}", unexpected)
+        monkeypatch.setattr(f"bookshop_bandit_gui.views.widgets.Screen.{name}", unexpected)
     w = MainWindow(App.open(root, source="gui"))
     w.timer.stop()  # tests call tick() themselves
     w.show()
@@ -126,8 +126,8 @@ def test_typing_a_location_does_not_trigger_the_keys(app, window):
 def test_photo_region_click_opens_review(app, window, tmp_path):
     import cv2
 
-    from shelfcat_core.vision.pipeline import prep
-    from shelfcat_core.vision.synthetic import make_shelf
+    from bookshop_bandit_core.vision.pipeline import prep
+    from bookshop_bandit_core.vision.synthetic import make_shelf
 
     img, _ = make_shelf(seed=1)
     cv2.imwrite(str(tmp_path / "s.jpg"), img)
@@ -236,7 +236,7 @@ def test_window_closes_cleanly_mid_command(app, window):
 
 
 def test_main_without_an_instance(tmp_path, capsys):
-    from shelfcat_gui.main import main
+    from bookshop_bandit_gui.main import main
 
     assert main(["--instance", str(tmp_path / "none")]) == 4
     assert "no instance" in capsys.readouterr().err

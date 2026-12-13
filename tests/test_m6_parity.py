@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 import typer.main
 
-from shelfcat_cli.main import app as typer_app
-from shelfcat_gui import presenters
+from bookshop_bandit_cli.main import app as typer_app
+from bookshop_bandit_gui import presenters
 
 PACKAGE = Path(presenters.__file__).parent.parent
 PRESENTERS = list(presenters.SCREENS.values())
@@ -85,7 +85,7 @@ def test_views_reach_presenters_only_through_events():
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 module = getattr(node, "module", "") or ""
                 names = [module, *(a.name for a in node.names)]
-                assert not any(n.startswith("shelfcat_core") for n in names), path.name
+                assert not any(n.startswith("bookshop_bandit_core") for n in names), path.name
             if (
                 isinstance(node, ast.Attribute)
                 and isinstance(node.value, ast.Attribute)
@@ -97,7 +97,7 @@ def test_views_reach_presenters_only_through_events():
 def test_presenters_and_core_run_without_qt():
     code = (
         "import sys; sys.modules['PySide6'] = None\n"
-        "import shelfcat_gui.presenters, shelfcat_core.photos\n"
+        "import bookshop_bandit_gui.presenters, bookshop_bandit_core.photos\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 

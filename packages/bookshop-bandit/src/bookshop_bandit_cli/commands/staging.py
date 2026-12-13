@@ -1,0 +1,272 @@
+"""Staging, LLM task and vision commands (M4)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+import typer
+
+from bookshop_bandit_core import photos, staging, tasks
+from bookshop_bandit_core.errors import EXIT_STAGED, UsageError
+
+from ..output import emit, get_app
+
+
+def _read_json(path: Path) -> object:
+    text = sys.stdin.read() if str(path) == "-" else Path(path).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise UsageError(f"{path}: invalid JSON ({e})") from e
+
+
+def _kv(pairs: list[str]) -> dict[str, str]:
+    out = {}
+    for p in pairs:
+        k, sep, v = p.partition("=")
+        if not sep:
+            raise UsageError(f"expected field=value, got '{p}'")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def _item_line(r: dict) -> str:
+    title = r["input"].get("title") or r["input"].get("isbn13") or r["input"].get("raw_code") or "?"
+    n = f"{r['number']}. " if "number" in r else ""
+    line = f"{n}[{r['status']}] {title}"
+    if r["flags"]:
+        line += f"  ({', '.join(r['flags'])})"
+    for c in r["candidates"][:5]:
+        line += f"\n     {c['number']}) {c['title']} — {', '.join(c['authors'])} {c['year'] or ''} {c['format'] or ''}"
+    if r.get("needs"):
+        line += "\n     needs: " + "; ".join(r["needs"])
+    return line
+
+
+def _summary_text(d: dict) -> str:
+    head = f"accepted {d['accepted']}, staged {d['staged']}"
+    return "\n".join([head] + [_item_line(q) for q in d["questions"]])
+
+
+def register(app: typer.Typer) -> None:
+    stage = typer.Typer(
+        help="Staging queue: uncertain items waiting for a decision.", no_args_is_help=True
+    )
+    app.add_typer(stage, name="stage")
+
+    @stage.command("add")
+    def stage_add(
+        batch: Optional[Path] = typer.Option(None, "--batch", help="JSON file ('-' for stdin)."),
+        isbn: Optional[str] = typer.Option(None, "--isbn"),
+        barcode: Optional[str] = typer.Option(None, "--barcode"),
+        title: Optional[str] = typer.Option(None, "--title"),
+        author: List[str] = typer.Option([], "--author"),
+        location: Optional[str] = typer.Option(None, "--location", "-l"),
+        confidence: Optional[float] = typer.Option(None, "--confidence"),
+        source: str = typer.Option("agent", "--source"),
+    ) -> None:
+        """Submit candidates: one item from options, or a batch (schema/cli/stage-add.json)."""
+        a = get_app()
+        if batch:
+            data = _read_json(batch)
+            from bookshop_bandit_core import schemas
+
+            schemas.validate("cli/stage-add", data)
+            res = staging.add_batch(a, data, source=source)
+        else:
+            if not (isbn or barcode or title):
+                raise UsageError("give --batch, or at least one of --isbn, --barcode, --title")
+            item = staging.IngestInput(
+                source=source,
+                isbn=isbn,
+                barcode=barcode,
+                title=title,
+                authors=list(author),
+                location=location,
+                confidence=confidence,
+            )
+            res = staging.summarise([staging.ingest(a, item)])
+        emit(res, _summary_text, code=EXIT_STAGED if res["staged"] else 0)
+
+    @stage.command("list")
+    def stage_list(
+        status: str = typer.Option(
+            "open", "--status", help="open|all|pending|needs_input|accepted|rejected"
+        )
+    ) -> None:
+        """List staged items, numbered, with candidates and reason codes."""
+        items = staging.list_items(get_app(), status)
+        emit(
+            {"items": items}, lambda d: "\n".join(_item_line(r) for r in items) or "nothing staged"
+        )
+
+    @stage.command("resolve")
+    def stage_resolve(
+        item_id: str,
+        pick: Optional[int] = typer.Option(None, "--pick", help="Candidate number."),
+        isbn: Optional[str] = typer.Option(None, "--isbn"),
+        location: Optional[str] = typer.Option(None, "--location", "-l"),
+        confirm_duplicate: bool = typer.Option(
+            False, "--confirm-duplicate", help="Yes, this is another copy."
+        ),
+        manual: bool = typer.Option(False, "--manual", help="Enter the book by hand (--set)."),
+        set_: List[str] = typer.Option([], "--set", help="field=value (title, authors, year, ...)"),
+        answer: Optional[str] = typer.Option(
+            None, "--answer", help="Short answer: '2', 'skip', 'yes', '1994', 'hardback'."
+        ),
+    ) -> None:
+        """Resolve a staged item; it is accepted once a book and a location are settled."""
+        res = staging.resolve(
+            get_app(),
+            item_id,
+            pick=pick,
+            isbn=isbn,
+            location=location,
+            confirm_duplicate=confirm_duplicate,
+            manual=manual,
+            set_fields=_kv(set_),
+            answer=answer,
+        )
+        emit(
+            {"item": res},
+            lambda d: _item_line(res),
+            code=EXIT_STAGED if res["status"] == "staged" else 0,
+        )
+
+    @stage.command("reject")
+    def stage_reject(item_id: str, reason: Optional[str] = typer.Option(None, "--reason")) -> None:
+        """Reject a staged item (not a book, unwanted, duplicate)."""
+        res = staging.reject_item(get_app(), item_id, reason)
+        emit({"item": res}, "rejected")
+
+    @stage.command("retry")
+    def stage_retry() -> None:
+        """Retry lookups for items left pending (e.g. the network was down)."""
+        res = staging.retry_pending(get_app())
+        emit({"items": res}, f"retried {len(res)}")
+
+    tsk = typer.Typer(help="LLM task queue (reading and judgement).", no_args_is_help=True)
+    app.add_typer(tsk, name="tasks")
+
+    @tsk.command("list")
+    def tasks_list(
+        kind: Optional[str] = typer.Option(None, "--kind"),
+        status: Optional[str] = typer.Option(None, "--status"),
+    ) -> None:
+        """List open tasks (or by --status)."""
+        rows = tasks.list_tasks(get_app(), kind, status)
+        emit(
+            {"tasks": rows},
+            lambda d: "\n".join(
+                f"{t['number']}. {t['kind']} [{t['status']}] {t['id']}" for t in rows
+            )
+            or "no tasks",
+        )
+
+    @tsk.command("next")
+    def tasks_next(kind: Optional[str] = typer.Option(None, "--kind")) -> None:
+        """Claim the next task under a lease. Its input carries everything needed."""
+        a = get_app()
+        t = tasks.claim(a, "interactive", kind=kind)
+        if not t:
+            emit({"task": None}, "queue empty")
+            return
+        emit({"task": t}, lambda d: json.dumps(t, indent=2, ensure_ascii=False))
+
+    @tsk.command("show")
+    def tasks_show(task_id: str) -> None:
+        """Show a task with its input and the output schema."""
+        emit({"task": tasks.get(get_app(), task_id)})
+
+    @tsk.command("submit")
+    def tasks_submit(
+        task_id: str,
+        output: Path = typer.Option(..., "--output", help="JSON file ('-' for stdin)."),
+    ) -> None:
+        """Submit a task's output; it is schema-validated, then applied (e.g. staged)."""
+        res = tasks.submit(get_app(), task_id, _read_json(output))
+        applied = res.get("applied") or {}
+        staged = applied.get("staged", 0) if isinstance(applied, dict) else 0
+        emit(
+            res,
+            lambda d: _summary_text(applied) if "accepted" in applied else "done",
+            code=EXIT_STAGED if staged else 0,
+        )
+
+    @tsk.command("retry")
+    def tasks_retry(task_id: str) -> None:
+        """Put a failed task back in the queue."""
+        emit({"task": tasks.retry(get_app(), task_id)}, "queued")
+
+    vis = typer.Typer(help="Shelf photo preprocessing.", no_args_is_help=True)
+    app.add_typer(vis, name="vision")
+
+    @vis.command("prep")
+    def vision_prep(
+        photo: Path,
+        location: Optional[str] = typer.Option(None, "--location", "-l"),
+        audit: Optional[str] = typer.Option(None, "--audit", help="Audit ID (M7)."),
+        queue: bool = typer.Option(False, "--queue", help="Queue a read_regions task."),
+        no_ocr: bool = typer.Option(False, "--no-ocr"),
+        force: bool = typer.Option(False, "--force", help="Re-run even if already prepared."),
+    ) -> None:
+        """Segment a shelf photo into numbered spine/cover crops with OCR and barcode hints."""
+        from bookshop_bandit_core.vision.pipeline import prep
+
+        res = prep(
+            get_app(),
+            photo,
+            location=location,
+            audit_id=audit,
+            queue=queue,
+            use_ocr=not no_ocr,
+            force=force,
+        )
+        emit(
+            res,
+            lambda d: (
+                f"{sum(d['counts'].values())} regions {d['counts']}\n"
+                f"overview: {d['overview']}\nsheets: " + ", ".join(d["sheets"])
+            ),
+        )
+
+    @vis.command("eval")
+    def vision_eval(dataset: Path, ocr: bool = typer.Option(False, "--ocr")) -> None:
+        """Measure segmentation, barcodes and (with readings) false auto-accepts on a labelled set."""
+        from bookshop_bandit_core.vision.evaluate import evaluate_dataset
+
+        res = evaluate_dataset(get_app(), dataset, use_ocr=ocr)
+        emit(res, lambda d: json.dumps(d["summary"], indent=2))
+
+    pho = typer.Typer(help="Shelf photos and their regions.", no_args_is_help=True)
+    app.add_typer(pho, name="photos")
+
+    @pho.command("list")
+    def photos_list() -> None:
+        """List photos, newest first, with open question counts."""
+        rows = photos.list_photos(get_app())
+        emit(
+            {"photos": rows},
+            lambda d: "\n".join(
+                f"{r['number']}. {r['location'] or 'no location'}  {r['taken_at'] or r['created']}"
+                f"  {r['regions']} regions, {r['open']} open  {r['id']}"
+                for r in rows
+            )
+            or "no photos",
+        )
+
+    @pho.command("show")
+    def photos_show(photo_id: str) -> None:
+        """Show a photo's numbered regions and what became of each."""
+        res = photos.show_photo(get_app(), photo_id)
+        emit(
+            {"photo": res},
+            lambda d: "\n".join(
+                f"{r['index']}. {r['kind']} [{r['state']}] {r['ocr_text'] or ''}"
+                for r in res["regions"]
+            )
+            or "no regions",
+        )

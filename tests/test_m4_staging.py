@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from shelfcat_core import locations, staging
-from shelfcat_core.app import App
-from shelfcat_core.errors import NeedsInput, ProviderError
-from shelfcat_core.providers.base import AuthorRef, Candidate
-from shelfcat_core.staging import IngestInput, interpret_answer
+from bookshop_bandit_core import locations, staging
+from bookshop_bandit_core.app import App
+from bookshop_bandit_core.errors import NeedsInput, ProviderError
+from bookshop_bandit_core.providers.base import AuthorRef, Candidate
+from bookshop_bandit_core.staging import IngestInput, interpret_answer
 
 
 @pytest.fixture
@@ -123,7 +123,7 @@ def test_low_reader_confidence_and_unreadable(app2):
 
 def test_author_ambiguous_flag(app2):
     with app2.write():
-        from shelfcat_core import catalogue as cat
+        from bookshop_bandit_core import catalogue as cat
 
         cat.upsert_candidate(
             app2,

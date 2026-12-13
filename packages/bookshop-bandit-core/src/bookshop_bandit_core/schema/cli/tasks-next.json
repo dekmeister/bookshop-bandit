@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/cli/tasks-next.json",
+  "title": "tasks next --json output",
+  "type": "object",
+  "required": ["ok", "task"],
+  "properties": {
+    "ok": {"const": true},
+    "task": {"oneOf": [{"type": "null"}, {
+      "type": "object",
+      "required": ["id", "kind", "status", "input", "output_schema", "schema", "attempts", "lease_until"],
+      "properties": {"kind": {"enum": ["read_regions", "parse_text", "parse_correction", "audit_match"]},
+                     "status": {"const": "claimed"}, "input": {"type": "object"}, "schema": {"type": "object"}}
+    }]}
+  }
+}

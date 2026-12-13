@@ -9,12 +9,12 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from shelfcat_core import locations, staging, tasks
-from shelfcat_core.vision.classical import ClassicalSegmenter
-from shelfcat_core.vision.evaluate import evaluate_dataset, evaluate_image, score
-from shelfcat_core.vision.pipeline import analyse, prep
-from shelfcat_core.vision.ports import RegionGeom
-from shelfcat_core.vision.synthetic import CASES, make_shelf
+from bookshop_bandit_core import locations, staging, tasks
+from bookshop_bandit_core.vision.classical import ClassicalSegmenter
+from bookshop_bandit_core.vision.evaluate import evaluate_dataset, evaluate_image, score
+from bookshop_bandit_core.vision.pipeline import analyse, prep
+from bookshop_bandit_core.vision.ports import RegionGeom
+from bookshop_bandit_core.vision.synthetic import CASES, make_shelf
 
 
 @pytest.fixture
@@ -91,7 +91,7 @@ def test_leaning_book_is_scored_by_its_own_thickness():
 
 
 def test_flat_pile_is_numbered_top_to_bottom(app):
-    from shelfcat_core.vision.synthetic import make_flat_stack
+    from bookshop_bandit_core.vision.synthetic import make_flat_stack
 
     img, _ = make_flat_stack(seed=7)
     app.config.data.setdefault("vision", {})["barcode"] = False
@@ -161,7 +161,7 @@ def test_queue_read_regions_and_submit(app, shelf_photo):
 
 
 def test_exif_orientation_applied_and_metadata_stripped(app, tmp_path):
-    from shelfcat_core.vision.pipeline import normalise_photo
+    from bookshop_bandit_core.vision.pipeline import normalise_photo
 
     arr = np.zeros((100, 200, 3), np.uint8)
     im = Image.fromarray(arr)

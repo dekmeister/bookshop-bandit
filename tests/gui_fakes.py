@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from shelfcat_core.app import App
+from bookshop_bandit_core.app import App
 
 
 class FakeView:

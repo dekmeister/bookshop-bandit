@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/cli/stage-summary.json",
+  "title": "stage add --json output (also tasks submit 'applied')",
+  "type": "object",
+  "required": ["ok", "accepted", "staged", "items", "questions"],
+  "properties": {
+    "ok": {"const": true},
+    "accepted": {"type": "integer"},
+    "staged": {"type": "integer"},
+    "items": {"type": "array", "items": {"$ref": "_item.json"}},
+    "questions": {"type": "array", "items": {"$ref": "_item.json"}}
+  }
+}

@@ -6,19 +6,19 @@ from pathlib import Path
 
 import pytest
 
-from shelfcat_core import instance as core_instance
-from shelfcat_core.app import App
+from bookshop_bandit_core import instance as core_instance
+from bookshop_bandit_core.app import App
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
-    """Never read the real ~/.config/shelfcat or default instance."""
-    monkeypatch.setenv("SHELFCAT_CONFIG_DIR", str(tmp_path / "no-config"))
-    monkeypatch.setenv("SHELFCAT_INSTANCE", str(tmp_path / "no-instance"))
-    monkeypatch.delenv("SHELFCAT_ACTOR", raising=False)
-    monkeypatch.setenv("SHELFCAT_LOCK_TIMEOUT", "0.2")
+    """Never read the real ~/.config/bookshop-bandit or default instance."""
+    monkeypatch.setenv("BOOKSHOP_BANDIT_CONFIG_DIR", str(tmp_path / "no-config"))
+    monkeypatch.setenv("BOOKSHOP_BANDIT_INSTANCE", str(tmp_path / "no-instance"))
+    monkeypatch.delenv("BOOKSHOP_BANDIT_ACTOR", raising=False)
+    monkeypatch.setenv("BOOKSHOP_BANDIT_LOCK_TIMEOUT", "0.2")
 
 
 def make_instance(root: Path, slug: str = "attic", config: str = "") -> Path:
@@ -46,7 +46,7 @@ def app(root):
 
 @pytest.fixture
 def cli(root, capsys):
-    from shelfcat_cli.main import main
+    from bookshop_bandit_cli.main import main
 
     def run(*args: str, instance: Path | None = None, as_json: bool = True):
         argv = [*args, "--instance", str(instance or root)]

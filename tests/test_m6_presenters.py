@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 from gui_fakes import FakeView, SyncRunner
 
-from shelfcat_core import catalogue, locations, staging, tags
-from shelfcat_core.app import App
-from shelfcat_core.staging import IngestInput
-from shelfcat_gui import presenters
-from shelfcat_gui.presenters.catalogue import Field, Record, keep_typed
+from bookshop_bandit_core import catalogue, locations, staging, tags
+from bookshop_bandit_core.app import App
+from bookshop_bandit_core.staging import IngestInput
+from bookshop_bandit_gui import presenters
+from bookshop_bandit_gui.presenters.catalogue import Field, Record, keep_typed
 
 
 class ShellView(FakeView):
@@ -192,7 +192,7 @@ def test_one_command_at_a_time(app, gui):
 
 
 def test_lock_held_is_a_message(app, gui, root):
-    from shelfcat_core.db import Database
+    from bookshop_bandit_core.db import Database
 
     ingest(app, title="Piranesi", location="Lounge")
     review, view = open_screen(gui, "review")
@@ -232,8 +232,8 @@ def test_a_hidden_screen_catches_up_when_shown(app, gui):
 def photo(app, gui, tmp_path):
     import cv2
 
-    from shelfcat_core.vision.pipeline import prep
-    from shelfcat_core.vision.synthetic import make_shelf
+    from bookshop_bandit_core.vision.pipeline import prep
+    from bookshop_bandit_core.vision.synthetic import make_shelf
 
     img, _ = make_shelf(seed=1)
     cv2.imwrite(str(tmp_path / "s.jpg"), img)
@@ -294,7 +294,7 @@ def test_split_region_keeps_both_books(app, gui, photo):
             ],
         },
     )
-    from shelfcat_core import photos
+    from bookshop_bandit_core import photos
 
     region = next(r for r in photos.show_photo(app, photo["id"])["regions"] if r["index"] == index)
     assert len(region["items"]) == 2 and region["state"] == "open"
@@ -469,7 +469,7 @@ def test_publish_preview_never_pushes(app, gui, stocked, root, tmp_path):
         + f'\n[publish]\nauto = true\n[[publish.outputs]]\nname = "web"\nformat = "json"\n'
         f'target = "local:{tmp_path / "web"}"\n'
     )
-    from shelfcat_core.config import Config
+    from bookshop_bandit_core.config import Config
 
     gui.runner.app.config = Config(root)
     screen, view = open_screen(gui, "publish")
@@ -490,7 +490,7 @@ def test_publish_preview_never_pushes(app, gui, stocked, root, tmp_path):
 
 # -- notifications ---------------------------------------------------------------------------
 def test_gui_notifier_reports_are_listed_and_lead_to_review(app, gui):
-    from shelfcat_core import reports
+    from bookshop_bandit_core import reports
 
     app.config.data["notifiers"] = {"gui": {"plugin": "gui"}}
     ingest(app, title="Piranesi", location="Lounge")
