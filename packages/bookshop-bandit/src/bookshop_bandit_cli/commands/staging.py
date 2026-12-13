@@ -142,6 +142,24 @@ def register(app: typer.Typer) -> None:
             code=EXIT_STAGED if res["left"] else 0,
         )
 
+    @stage.command("recheck")
+    def stage_recheck(
+        dry_run: bool = typer.Option(
+            False, "--dry-run", help="Report what would be accepted; change nothing."
+        ),
+        photo: Optional[str] = typer.Option(None, "--photo", help="Only items from this photo."),
+    ) -> None:
+        """Apply the current matching and auto-accept rules to open items again, from their
+        stored candidates (no lookups). Clear matches are accepted, unless --dry-run."""
+        res = staging.recheck(get_app(), dry_run=dry_run, photo_id=photo)
+        verb = "would accept" if res["dry_run"] else "accepted"
+        emit(
+            res,
+            lambda d: f"checked {d['checked']}, {verb} {d['accepted']}; held: "
+            + ", ".join(f"{k} {v}" for k, v in d["held"].items())
+            + "".join(f"\n  {x['line']}" for x in d["items"]),
+        )
+
     @stage.command("resolve")
     def stage_resolve(
         item_id: str,
@@ -206,19 +224,30 @@ def register(app: typer.Typer) -> None:
         )
 
     @tsk.command("next")
-    def tasks_next(kind: Optional[str] = typer.Option(None, "--kind")) -> None:
-        """Claim the next task under a lease. Its input carries everything needed."""
+    def tasks_next(
+        kind: Optional[str] = typer.Option(None, "--kind"),
+        full: bool = typer.Option(
+            False, "--full", help="Every region field, including empty ones and stray OCR."
+        ),
+    ) -> None:
+        """Claim the next task under a lease. Its input carries everything needed. Region
+        hints leave out empty fields (kind is spine unless given) unless --full."""
         a = get_app()
         t = tasks.claim(a, "interactive", kind=kind)
         if not t:
             emit({"task": None}, "queue empty")
             return
+        t = t if full else tasks.brief(t)
         emit({"task": t}, lambda d: json.dumps(t, indent=2, ensure_ascii=False))
 
     @tsk.command("show")
-    def tasks_show(task_id: str) -> None:
+    def tasks_show(
+        task_id: str,
+        full: bool = typer.Option(False, "--full", help="Every region field."),
+    ) -> None:
         """Show a task with its input and the output schema."""
-        emit({"task": tasks.get(get_app(), task_id)})
+        t = tasks.get(get_app(), task_id)
+        emit({"task": t if full else tasks.brief(t)})
 
     @tsk.command("submit")
     def tasks_submit(
@@ -298,6 +327,24 @@ def register(app: typer.Typer) -> None:
                 for r in rows
             )
             or "no photos",
+        )
+
+    @pho.command("locate")
+    def photos_locate(
+        photo_id: str,
+        location: str = typer.Option(..., "--location", "-l", help="Where the photo was taken."),
+    ) -> None:
+        """Set where a photo was taken, and move its open staged items there (those not given
+        a location of their own). Accepted copies are not moved."""
+        res = staging.locate_photo(get_app(), photo_id, location)
+        emit(
+            res,
+            lambda d: f"{d['location']}: {d['updated']} open items updated, {d['kept']} kept"
+            + (
+                f"; {d['accepted_not_moved']} accepted copies not moved"
+                if d["accepted_not_moved"]
+                else ""
+            ),
         )
 
     @pho.command("show")

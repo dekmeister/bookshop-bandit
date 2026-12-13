@@ -113,13 +113,28 @@ Write `regions.json`:
 ], "missed": [{"title": "Thin pamphlet between 7 and 8", "after": 7}]}
 ```
 
-- `confidence` is your honest confidence in the reading (0–1). Below the
-  instance's `match.read_confidence` it is flagged.
+- `confidence` is your honest confidence in the reading (0–1). A clear reading
+  with an author is accepted without a question when it is at least
+  `match.title_accept_confidence` (0.9), so give 0.9 or more only when you read
+  the whole title and the author on the spine itself. If you completed a cut-off
+  or blurred title from memory, guessed the author, or took it from a neighbouring
+  book, give less. Below `match.read_confidence` it is flagged.
+- Give the author whenever the spine shows one: a title alone is never accepted
+  without a question.
 - `same_book_as`: the segmenter split one spine into several regions.
 - `split`: one region holds two or more books. Give each book its own
   `confidence` (and `missed` entries too): a book read from a split or missed
   without one, or below `match.partial_confidence`, is flagged `PARTIAL_SPINE`.
-- Skip categories the profile says to skip (mark them `not_a_book`).
+- **What to catalogue.** Books, including literary journals and anthologies with
+  a spine (Granta, The Paris Review, Freeman's, Meanjin, Griffith Review,
+  McSweeney's and the like). Write a journal's title as on the spine with its issue
+  number or name ("Granta 161: Sister, Brother", "The Paris Review 220"). Mark
+  magazines, puzzles, CDs, DVDs, games and stationery `not_a_book`, as well as
+  anything else the profile says to skip.
+- **Repeat photos.** A photo may show books already photographed (a reshoot or an
+  overlapping frame). Read every book in it as usual. Never mark a real book
+  `not_a_book` to skip a repeat: the same book staged twice is held as a possible
+  duplicate and asked about.
 
 ```sh
 bookshop-bandit stage add --batch regions.json --json
@@ -131,7 +146,8 @@ bookshop-bandit stage add --batch regions.json --json
 question, not the full items. For details (candidates, crops), use
 `bookshop-bandit stage list --json`, filtered with `--photo PHOTO_ID` or `--group G`.
 
-Say how many were accepted. Then:
+Say how many were accepted: clear readings with an author, and ISBN matches, are
+accepted without a question. Then:
 
 - **Up to about 10 questions:** ask them all as one numbered list. Use
   `../_shared/question-phrasing.md`. Example:

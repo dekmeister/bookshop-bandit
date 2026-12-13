@@ -43,22 +43,25 @@ def score(
     return round(s, 4)
 
 
-def _work_keys(c: Candidate) -> set[str]:
+def work_keys_of(title: str, first_author: str | None, ol_work_key: str | None) -> set[str]:
     """Keys under which two candidates count as one work: the Open Library work key, and the
     main title with the first author's surname. Open Library often has several work records
     for one book; told apart only by key, they tie on score and look like a choice."""
-    first = c.authors[0].name if c.authors else None
-    keys = {f"title:{work_match_key(c.title, None)}|{surname(first) if first else ''}"}
-    if c.ol_work_key:
-        keys.add(f"ol:{c.ol_work_key}")
+    keys = {f"title:{work_match_key(title, None)}|{surname(first_author) if first_author else ''}"}
+    if ol_work_key:
+        keys.add(f"ol:{ol_work_key}")
     return keys
+
+
+def work_keys(c: Candidate) -> set[str]:
+    return work_keys_of(c.title, c.authors[0].name if c.authors else None, c.ol_work_key)
 
 
 def group_by_work(cands: list[Candidate]) -> list[Candidate]:
     """Collapse candidates for the same work, from one provider or several (priority kept)."""
     groups: list[tuple[set[str], list[Candidate]]] = []
     for c in cands:
-        keys = _work_keys(c)
+        keys = work_keys(c)
         group = next((g for g in groups if g[0] & keys), None)
         if group is None:
             groups.append((keys, [c]))
@@ -86,6 +89,48 @@ def is_single_match(ranked: list[Candidate], threshold: float, margin: float) ->
     if not ranked or (ranked[0].score or 0) < threshold:
         return False
     return len(ranked) == 1 or (ranked[0].score or 0) - (ranked[1].score or 0) >= margin
+
+
+def _cand_titles(title: str, subtitle: str | None) -> set[str]:
+    return {
+        normalise_title(title),
+        normalise_title(title.split(":")[0]),
+        normalise_title(f"{title} {subtitle or ''}"),
+    }
+
+
+def exact_read(
+    title: str | None,
+    authors: list[str] | None,
+    cand_title: str,
+    subtitle: str | None,
+    cand_authors: list[str],
+) -> bool:
+    """The reading's title equals the candidate's (main title, or title plus subtitle) and an
+    author's surname read from the spine is one of the candidate's."""
+    if not title or not authors:
+        return False
+    return normalise_title(title) in _cand_titles(cand_title, subtitle) and bool(
+        {surname(a) for a in authors if a} & {surname(a) for a in cand_authors if a}
+    )
+
+
+def reading_decides(ranked: list[Candidate], title: str | None, authors: list[str] | None) -> bool:
+    """The top candidate is an exact title-and-author match and no other is.
+
+    Candidates are already grouped by work, so the others are different works whose titles
+    the spine does not show (a collection containing it, a study guide, an adaptation, a
+    translation, a record with junk in its title). The reading rules them out. Two different
+    works that both match exactly (only possible with different Open Library keys and a
+    shared co-author) leave it undecided.
+    """
+    if not ranked:
+        return False
+
+    def ok(c: Candidate) -> bool:
+        return exact_read(title, authors, c.title, c.subtitle, [a.name for a in c.authors])
+
+    return ok(ranked[0]) and not any(ok(c) for c in ranked[1:])
 
 
 def candidate_summary(c: Candidate) -> dict[str, Any]:

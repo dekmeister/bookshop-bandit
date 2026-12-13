@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from bookshop_bandit_core import locations, matching, providers, staging, tasks
+from bookshop_bandit_core import catalogue as cat
+from bookshop_bandit_core import locations, matching, providers, schemas, staging, tasks
 from bookshop_bandit_core.errors import UsageError
 from bookshop_bandit_core.providers.base import AuthorRef, Candidate
 
@@ -160,11 +161,19 @@ def test_groups_and_confirm(app):
         staging.confirm(app, exact)  # no longer open
 
 
-def test_confirm_leaves_a_second_copy_for_a_question(app):
+def test_same_book_twice_in_a_batch_is_asked_about(app):
     res = _stage_reads(app, [{"title": "Piranesi", "authors": ["Susanna Clarke"]}] * 2)
+    assert res["groups"] == {"exact": 1, "check": 1}
+    second = res["questions"][1]
+    assert "POSSIBLE_DUPLICATE" in second["flags"]
+
+
+def test_confirm_leaves_a_second_copy_for_a_question(app):
+    res = _stage_reads(app, [{"title": "Piranesi", "authors": ["Susanna Clarke"]}])
     ids = [q["id"] for q in res["questions"]]
+    cat.add_isbn(app, "9781526622426", "Lounge")  # a copy accepted meanwhile
     out = staging.confirm(app, ids)
-    assert out["accepted"] == 1 and [r["id"] for r in out["left"]] == [ids[1]]
+    assert out["accepted"] == 0 and [r["id"] for r in out["left"]] == ids
     assert "POSSIBLE_DUPLICATE" in out["left"][0]["flags"] and out["left"][0]["group"] == "check"
 
 
@@ -176,3 +185,64 @@ def test_cli_list_by_group_and_confirm(cli, app):
     assert code == 0 and out["accepted"] == 1
     code, out = cli("stage", "list", "--group", "nonsense")
     assert code == 2
+
+
+def test_recheck_applies_the_current_rule(cli, app):
+    app.config.data["ingest"]["auto_accept_titles"] = False  # staged as under the old rule;
+    # the CLI opens the instance afresh, with title auto-accept on (the default)
+    _stage_reads(
+        app,
+        [
+            {"title": "Piranesi", "authors": ["Susanna Clarke"], "confidence": 0.95},
+            {"title": "Cloud Atlas", "authors": ["David Mitchell"], "confidence": 0.7},
+        ],
+    )
+    code, out = cli("stage", "recheck", "--dry-run")
+    assert code == 0 and schemas.errors("cli/stage-recheck", out) == []
+    assert out["accepted"] == 1 and out["held"] == {"read_confidence": 1}
+    assert app.db.scalar("SELECT count(*) FROM copies") == 0  # a dry run changes nothing
+    code, out = cli("stage", "recheck")
+    assert out["accepted"] == 1 and not out["dry_run"]
+    assert app.db.scalar("SELECT count(*) FROM copies") == 1
+    code, out = cli("stage", "recheck")
+    assert out["checked"] == 1 and out["accepted"] == 0
+
+
+def test_photos_locate_moves_open_items(cli, app, tmp_path):
+    import cv2
+
+    from bookshop_bandit_core.vision.synthetic import make_shelf
+
+    locations.add(app, "Attic/Study/Case 2")
+    locations.add(app, "Attic/Lounge")
+    img, _ = make_shelf(seed=1)
+    cv2.imwrite(str(tmp_path / "s.jpg"), img)
+    code, prep = cli("vision", "prep", str(tmp_path / "s.jpg"), "--location", "Attic", "--no-ocr")
+    batch = {
+        "photo_id": prep["photo_id"],
+        "regions": [
+            {"index": 1, "title": "Hobbit"},
+            {"index": 2, "unreadable": "blur"},
+        ],
+        "missed": [{"title": "Nothing Like It", "after": 2}],
+    }
+    staging.add_batch(app, batch)
+    item = staging.list_items(app)[2]
+    staging.resolve(app, item["id"], location="Lounge")  # one given its own location
+    code, out = cli("photos", "locate", prep["photo_id"], "--location", "Study/Case 2")
+    assert code == 0 and out["updated"] == 2 and out["kept"] == 1
+    code, items = cli("stage", "list")
+    assert sorted(i["location"] for i in items["items"]) == [
+        "Attic/Lounge",
+        "Attic/Study/Case 2",
+        "Attic/Study/Case 2",
+    ]
+
+
+def test_unreadable_book_outside_every_region_is_staged(app):
+    locations.add(app, "Attic/Lounge")
+    res = staging.add_batch(
+        app, {"location": "Lounge", "regions": [], "missed": [{"unreadable": "glare", "after": 4}]}
+    )
+    q = res["questions"][0]
+    assert q["group"] == "unreadable" and "after region 4" in q["line"]

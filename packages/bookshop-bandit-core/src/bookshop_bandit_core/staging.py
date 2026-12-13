@@ -7,6 +7,7 @@ event logging happen once here, whatever the input.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from typing import Any
@@ -19,7 +20,16 @@ from .app import App
 from .errors import NotFound, ProviderError, UsageError
 from .ids import uuid7
 from .isbn import clean_code, looks_like_isbn, normalise_isbn
-from .matching import candidate_summary, is_single_match, rank, score
+from .matching import (
+    candidate_summary,
+    exact_read,
+    is_single_match,
+    rank,
+    reading_decides,
+    score,
+    work_keys,
+    work_keys_of,
+)
 from .normalise import normalise_title, surname
 from .providers.base import AuthorRef, Candidate
 
@@ -58,6 +68,7 @@ class IngestInput(BaseModel):
     tags: list[str] = Field(default_factory=list)
     photo_id: str | None = None
     region: int | None = None
+    after: int | None = None  # a book outside every region: the region it follows
     confirm_duplicate: bool = False
 
 
@@ -99,13 +110,55 @@ def _author_flags(app: App, cand: Candidate) -> tuple[list[str], list[dict[str, 
     return sorted(set(flags)), near
 
 
-def _staged_same_isbn(app: App, isbn13: str, exclude: str | None) -> bool:
+@functools.lru_cache(maxsize=4096)
+def _open_item_book(raw_json: str, cands_json: str, floor: float) -> tuple[Any, ...]:
+    """(isbn13, work keys or None, title, photo_id, region) of a staged item, from its stored
+    JSON. Cached: the duplicate check reads every open item for each input."""
+    raw = json.loads(raw_json)
+    cands = json.loads(cands_json)
+    keys = None
+    if cands and (cands[0].get("score") or 0) >= floor:  # a weak first guess names no book
+        top = cands[0]
+        first = top["authors"][0]["name"] if top.get("authors") else None
+        keys = frozenset(work_keys_of(top["title"], first, top.get("ol_work_key")))
+    title = cands[0]["title"] if cands else None
+    return raw.get("isbn13"), keys, title, raw.get("photo_id"), raw.get("region")
+
+
+def _staged_same_book(
+    app: App, isbn13: str | None, cand: Candidate, exclude: str | None
+) -> dict[str, Any] | None:
+    """Another open staged item for the same ISBN, or whose top candidate is the same work.
+
+    A reshoot of a shelf, or a second copy, stages the same book twice before either is
+    accepted; neither may then be accepted silently.
+    """
+    keys = work_keys(cand)
+    floor = _plausible_score(app)
     for r in app.db.all(
-        "SELECT id, raw FROM ingest_items WHERE status IN ('pending', 'needs_input')"
+        "SELECT id, raw, candidates FROM ingest_items WHERE status IN ('pending', 'needs_input')"
+        " ORDER BY created, id"
     ):
-        if r["id"] != exclude and json.loads(r["raw"]).get("isbn13") == isbn13:
-            return True
-    return False
+        if r["id"] == exclude:
+            continue
+        other_isbn, other_keys, title, photo_id, region = _open_item_book(
+            r["raw"], r["candidates"], floor
+        )
+        if isbn13 and other_isbn == isbn13:
+            return {
+                "reason": "staged_same_isbn",
+                "message": "the same ISBN is already waiting in staging",
+                "item_id": r["id"],
+            }
+        if other_keys and keys & other_keys:
+            return {
+                "reason": "staged_same_work",
+                "message": f"'{title}' is already waiting in staging",
+                "item_id": r["id"],
+                "photo_id": photo_id,
+                "region": region,
+            }
+    return None
 
 
 class Lookup(BaseModel):
@@ -163,7 +216,7 @@ def look_up(app: App, item: IngestInput, *, found: list[Candidate] | None = None
                     out.flags.append("NO_MATCH")
             elif is_single_match(
                 ranked, cfg.threshold("match.auto_threshold"), cfg.threshold("match.margin")
-            ):
+            ) or reading_decides(ranked, item.title, item.authors):
                 out.chosen = ranked[0]
             else:
                 out.flags.append("MULTIPLE_CANDIDATES" if len(ranked) > 1 else "LOW_CONFIDENCE")
@@ -214,11 +267,8 @@ def assess(
 
     if a.chosen:
         dup = cat.duplicate_info(app, a.chosen)
-        if not dup and a.isbn13 and _staged_same_isbn(app, a.isbn13, item_id):
-            dup = {
-                "reason": "staged_same_isbn",
-                "message": "the same ISBN is already waiting in staging",
-            }
+        if not dup:
+            dup = _staged_same_book(app, a.isbn13, a.chosen, item_id)
         if dup and not item.confirm_duplicate:
             a.duplicate = dup
             a.flags.append("POSSIBLE_DUPLICATE")
@@ -266,14 +316,46 @@ def _prefetch(app: App, inputs: list[IngestInput]) -> dict[int, list[Candidate]]
     return out
 
 
+def auto_accept_hold(app: App, item: IngestInput, a: Assessment) -> str | None:
+    """Why an assessed input may not be accepted without a person, or None if it may.
+
+    The ISBN path needs one provider match, a known location and nothing already held or
+    staged for the same book. A title-only reading may also be accepted when nothing about
+    it is ambiguous: the reader is sure of it, an author was read, and exactly one work's
+    title and author equal the reading (editions of that work are one match).
+    """
+    cfg = app.config
+    if not cfg.threshold("ingest.auto_accept", True):
+        return "auto_accept_off"
+    if a.pending_reason:
+        return "pending"
+    if a.chosen is None:
+        return "no_single_match"
+    if not a.location_id:
+        return "no_location"
+    title_only = not a.isbn13
+    blocking = [f for f in a.flags if not (title_only and f == "NO_ISBN")]
+    if blocking:
+        return blocking[0].lower()
+    if not title_only:
+        return None
+    if not cfg.threshold("ingest.auto_accept_titles", True):
+        return "title_only"
+    floor = cfg.threshold("match.title_accept_confidence", 0.9)
+    if item.confidence is None or item.confidence < floor:
+        return "read_confidence"
+    if not item.authors:
+        return "no_author_read"
+    c = a.chosen
+    if not exact_read(item.title, item.authors, c.title, c.subtitle, [x.name for x in c.authors]):
+        return "not_exact"
+    if not reading_decides(a.candidates, item.title, item.authors):
+        return "another_work_matches"
+    return None
+
+
 def _auto_accept_allowed(app: App, item: IngestInput, a: Assessment) -> bool:
-    """Valid ISBN, exactly one provider match, known location, not already held."""
-    return bool(
-        app.config.threshold("ingest.auto_accept", True)
-        and a.auto_ok
-        and a.isbn13
-        and a.location_id
-    )
+    return auto_accept_hold(app, item, a) is None
 
 
 def _route_tags(app: App, item: IngestInput) -> list[str]:
@@ -385,6 +467,7 @@ def view(
                 "raw_code",
                 "series",
                 "region",
+                "after",
                 "unreadable",
                 "notes",
             )
@@ -660,6 +743,115 @@ def reject_item(app: App, item_id: str, reason: str | None = None) -> dict[str, 
     return view(app, item_id)
 
 
+def _relook(app: App, item: IngestInput, cands: list[Candidate]) -> Lookup:
+    """A lookup rebuilt from an item's stored candidates, without asking the providers."""
+    cfg = app.config
+    out = Lookup(candidates=cands, confidence=cands[0].score if cands else None)
+    if _isbn13(item):
+        out.chosen = cands[0] if cands and cands[0].isbn13 == _isbn13(item) else None
+        if out.chosen is None:
+            out.flags.append("NO_MATCH")
+        return out
+    if item.unreadable or not item.title:
+        return out
+    if not cands:
+        out.flags.append("NO_MATCH")
+    elif is_single_match(
+        cands, cfg.threshold("match.auto_threshold"), cfg.threshold("match.margin")
+    ) or reading_decides(cands, item.title, item.authors):
+        out.chosen = cands[0]
+    else:
+        out.flags.append("MULTIPLE_CANDIDATES" if len(cands) > 1 else "LOW_CONFIDENCE")
+    return out
+
+
+def recheck(app: App, *, dry_run: bool = False, photo_id: str | None = None) -> dict[str, Any]:
+    """Apply the current matching and auto-accept rules to open items again, from their
+    stored candidates (no lookups). Flags are brought up to date; items that now pass the
+    auto-accept rule are accepted, unless ``dry_run``.
+
+    An item whose book is also open elsewhere in staging is held as a possible duplicate,
+    whichever was staged first: deciding between a reshoot and a second copy needs a person.
+    """
+    accepted, held, lines = [], {}, []
+    with app.write() as db:
+        rows = db.all(
+            "SELECT id FROM ingest_items WHERE status = 'needs_input' ORDER BY created, id"
+        )
+        for r in rows:
+            row, item, cands = _load(app, r["id"])
+            raw = json.loads(row["raw"])
+            if photo_id and raw.get("photo_id") != photo_id:
+                continue
+            if raw.get("location_id"):
+                item.location = raw["location_id"]
+            a = assess(app, item, item_id=r["id"], looked=_relook(app, item, cands))
+            why = auto_accept_hold(app, item, a)
+            if why:
+                held[why] = held.get(why, 0) + 1
+            else:
+                accepted.append(r["id"])
+                lines.append({"id": r["id"], "line": question_line(view(app, r["id"]))})
+            if dry_run:
+                continue
+            if a.flags != json.loads(row["flags"]):
+                db.update("ingest_items", {"id": r["id"]}, {"flags": a.flags})
+                app.log("ingest.recheck", "ingest_item", r["id"], {"flags": a.flags})
+        if not dry_run:
+            for item_id in accepted:
+                row, item, cands = _load(app, item_id)
+                raw = json.loads(row["raw"])
+                _accept(app, item_id, cands[0], raw.get("location_id"), item, {"recheck": True})
+    return {
+        "dry_run": dry_run,
+        "checked": sum(held.values()) + len(accepted),
+        "accepted": len(accepted),
+        "held": dict(sorted(held.items(), key=lambda kv: -kv[1])),
+        "items": lines,
+    }
+
+
+def locate_photo(app: App, photo_id: str, location: str) -> dict[str, Any]:
+    """Set a photo's location, and that of its open staged items that still have the photo's
+    old location (or none). Items given a location of their own are left alone, and accepted
+    copies are not moved (use ``move``)."""
+    photo = app.db.one("SELECT id, location_id FROM photos WHERE id = ?", (photo_id,))
+    if not photo:
+        raise NotFound(f"no photo {photo_id}")
+    loc_id = locations.resolve(app, location)
+    old = photo["location_id"]
+    updated, kept = 0, 0
+    with app.write() as db:
+        db.update("photos", {"id": photo_id}, {"location_id": loc_id})
+        app.log("photo.locate", "photo", photo_id, {"location_id": loc_id, "was": old})
+        for r in db.all(
+            "SELECT id, raw, flags FROM ingest_items WHERE status IN ('pending', 'needs_input')"
+            " AND json_extract(raw, '$.photo_id') = ?",
+            (photo_id,),
+        ):
+            raw = json.loads(r["raw"])
+            if raw.get("location_id") not in (None, old):
+                kept += 1
+                continue
+            raw["location_id"] = loc_id
+            flags = [f for f in json.loads(r["flags"]) if f != "NO_LOCATION"]
+            db.update("ingest_items", {"id": r["id"]}, {"raw": raw, "flags": flags})
+            app.log("ingest.locate", "ingest_item", r["id"], {"location_id": loc_id})
+            updated += 1
+        accepted = db.scalar(
+            "SELECT count(*) FROM ingest_items WHERE status = 'accepted'"
+            " AND json_extract(raw, '$.photo_id') = ?",
+            (photo_id,),
+        )
+    return {
+        "photo_id": photo_id,
+        "location": locations.path_of(app, loc_id),
+        "updated": updated,
+        "kept": kept,
+        "accepted_not_moved": accepted,
+    }
+
+
 def retry_pending(app: App) -> list[dict[str, Any]]:
     """Re-run lookups for items left pending (e.g. network down on the last run)."""
     out = []
@@ -821,17 +1013,8 @@ GROUPS = {
 
 def _exact(inp: dict[str, Any], cand: dict[str, Any]) -> bool:
     """The reading's title and an author's surname equal the candidate's."""
-    title, authors = inp.get("title"), inp.get("authors") or []
-    if not title or not authors:
-        return False
-    t = normalise_title(title)
-    cand_titles = {
-        normalise_title(cand["title"]),
-        normalise_title(cand["title"].split(":")[0]),
-        normalise_title(f"{cand['title']} {cand.get('subtitle') or ''}"),
-    }
-    return t in cand_titles and bool(
-        {surname(a) for a in authors} & {surname(a) for a in cand["authors"]}
+    return exact_read(
+        inp.get("title"), inp.get("authors"), cand["title"], cand.get("subtitle"), cand["authors"]
     )
 
 
@@ -909,6 +1092,8 @@ def question_line(r: dict[str, Any]) -> str:
     read = inp.get("title") or inp.get("isbn13") or inp.get("raw_code")
     if inp.get("unreadable"):
         read = f"unreadable ({inp['unreadable']})"
+    if inp.get("region") is None and inp.get("after") is not None:
+        read = f"{read or '?'} [after region {inp['after']}]"
     line = (read or "?") + (f" / {', '.join(inp['authors'])}" if inp.get("authors") else "")
     if r["candidates"]:
         c = r["candidates"][0]

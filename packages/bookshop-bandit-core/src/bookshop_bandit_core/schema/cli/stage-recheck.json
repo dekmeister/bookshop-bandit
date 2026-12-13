@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/cli/stage-recheck.json",
+  "title": "stage recheck --json output",
+  "description": "Open items checked again against the current rules. 'held' counts the reason each item still needs a person; 'items' are the ones accepted (or, with --dry-run, that would be).",
+  "type": "object",
+  "required": ["ok", "dry_run", "checked", "accepted", "held", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": {"const": true},
+    "dry_run": {"type": "boolean"},
+    "checked": {"type": "integer"},
+    "accepted": {"type": "integer"},
+    "held": {"type": "object", "additionalProperties": {"type": "integer"}},
+    "items": {"type": "array", "items": {
+      "type": "object", "required": ["id", "line"], "additionalProperties": false,
+      "properties": {"id": {"type": "string"}, "line": {"type": "string"}}}}
+  }
+}

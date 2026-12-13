@@ -20,8 +20,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "read_confidence": 0.6,
         "partial_confidence": 0.9,  # split/missed books read below this are PARTIAL_SPINE
         "plausible_threshold": 0.7,
+        "title_accept_confidence": 0.9,  # a title-only read below this is never auto-accepted
     },
-    "ingest": {"auto_accept": True, "default_location": None},
+    "ingest": {"auto_accept": True, "auto_accept_titles": True, "default_location": None},
     "providers": {
         "order": ["openlibrary", "googlebooks"],
         "timeout": 15.0,

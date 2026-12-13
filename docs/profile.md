@@ -30,7 +30,9 @@ match_auto_threshold = 0.9
 match_margin = 0.1
 match_read_confidence = 0.6
 match_partial_confidence = 0.9
+match_title_accept_confidence = 0.9
 ingest_auto_accept = true
+ingest_auto_accept_titles = true
 ```
 
 ## profile.md (free text)

@@ -196,18 +196,16 @@ def evaluate_dataset(app: App, dataset: Path, *, use_ocr: bool = False) -> dict[
                 totals["read"] += 1
                 ok = normalise_title(reg["title"]) in titles
                 totals["read_correct"] += ok
-                a = staging.assess(
-                    app,
-                    staging.IngestInput(
-                        source="eval",
-                        title=reg["title"],
-                        authors=reg.get("authors", []),
-                        isbn=reg.get("isbn"),
-                        confidence=reg.get("confidence"),
-                        location=entry.get("location"),
-                    ),
+                inp = staging.IngestInput(
+                    source="eval",
+                    title=reg["title"],
+                    authors=reg.get("authors", []),
+                    isbn=reg.get("isbn"),
+                    confidence=reg.get("confidence"),
+                    location=entry.get("location"),
                 )
-                if a.auto_ok and a.isbn13 and a.location_id:
+                a = staging.assess(app, inp)
+                if staging.auto_accept_hold(app, inp, a) is None:
                     totals["auto_accepts"] += 1
                     if normalise_title(a.chosen.title) not in titles:
                         totals["false_auto_accepts"] += 1

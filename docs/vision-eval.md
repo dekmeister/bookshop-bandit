@@ -51,7 +51,9 @@ bookshop-bandit vision eval eval/ --json        # add --ocr to include OCR in th
 ```
 
 Reports segmentation recall and precision, barcode accuracy, and with readings
-the title accuracy and the false auto-accept rate (target: zero). Set
+the title accuracy and the false auto-accept rate (target: zero). Since title-only
+reads can be auto-accepted, a confident misreading counts here, so give readings
+the confidence the reader actually had. Set
 `match.auto_threshold`, `match.margin` and `match.read_confidence` from these
 numbers, and set recall targets once the first labelled photos exist.
 

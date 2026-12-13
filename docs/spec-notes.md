@@ -88,10 +88,11 @@ keeps the reasoning. Items marked **question** need an owner decision.
 - **`add --isbn` goes through `ingest()`** like every other channel: accepted
   (exit 0) or staged with reason codes (exit 3). `--allow-duplicate` confirms a
   further copy up front.
-- **Title-only inputs never auto-accept.** The auto-accept rule requires a valid
-  ISBN, so a confident spine reading with a single match is staged with
-  `NO_ISBN` and resolves with one word. A barcode read from a photo does count
-  as an ISBN. This is how SC-14 (zero false auto-accepts) is met by construction.
+- **Title-only inputs never auto-accept** (superseded 2026-12-13, below). The
+  auto-accept rule required a valid ISBN, so a confident spine reading with a
+  single match was staged with `NO_ISBN` and resolved with one word. A barcode
+  read from a photo counts as an ISBN. This met SC-14 (zero false auto-accepts) by
+  construction.
 - **Network down** leaves an item in state `pending` (not a human question);
   `stage retry` (and `run`) retries it.
 - **Short answers** (`2`, `skip`, `yes`, a year, `hardback`, an ISBN) are
@@ -151,6 +152,49 @@ accepted, every one flagged):
   matches was rejected because it breaks "title-only never auto-accepts" (SC-14).
   Spine matches identify the work, not the edition. The owner accepts that books
   confirmed this way usually have no edition or ISBN.
+
+Decided 2026-12-13, after the first full run (11 photos, 740 items, none accepted):
+
+- **Unambiguous title reads auto-accept.** The owner changed the design: confirming
+  hundreds of clear matches by hand is not worth it. A title-only read is accepted
+  unless something is ambiguous: the reader is unsure (below
+  `match.title_accept_confidence`, 0.9, or flagged `PARTIAL_SPINE`/`LOW_CONFIDENCE`),
+  no author was read, or more than one work matches the reading exactly. Different
+  editions of one work are not ambiguity, as the duplicate rule is already at work
+  level and spine matches never named the edition.
+  - **SC-14 is no longer met by construction.** A confidently wrong reading that
+    names a real book by the author read is now accepted. The target of zero false
+    auto-accepts stands, but it is measured: `vision eval` counts them with the
+    same `auto_accept_hold` the ingest uses, and the evaluation test now checks the
+    counting rather than a guarantee. The defence is the reader: confidence 0.9 or
+    more means the whole title and the author were read on the spine, not completed
+    from memory.
+  - **The reading decides between works.** A runner-up that is a different work
+    whose title the spine does not show (a two-book set, an omnibus, a study guide,
+    a translation, a record with junk in its title) no longer makes the item
+    `MULTIPLE_CANDIDATES`. Only another exact title-and-author match does. Without
+    an author, a title alone ("Letters from London") is held.
+  - **Measured on the 740 staged items** (`stage recheck --dry-run`, on a copy):
+    449 would be accepted. Held: 154 no single match, 50 possible duplicates, 33
+    partial spines, 30 without an author, 15 below 0.9, 9 other. Of the 449,
+    every one that could be checked against a labelled photo of the same bookcase
+    was right (37 of 37 on the labelled photos, 109 more against labels of the
+    other shot); about 300 had no labels to check against.
+  - **A book open in staging is a possible duplicate.** A reshoot stages the same
+    books again before either is accepted. Only the same ISBN was checked; now an
+    open item whose top candidate (score at least `match.plausible_threshold`) is
+    the same work also flags `POSSIBLE_DUPLICATE` (`staged_same_work`). Until reshoots
+    can be told from second copies, both are held for a person.
+  - **`stage recheck`** applies the current rules to open items from their stored
+    candidates, without lookups, so the change can be tried with `--dry-run` and
+    later applied to items staged under the old rule.
+  - Not applied to the live instance's 740 items until reshoots can be told from
+    second copies. **question:** the design for that awaits the owner.
+- **Smaller fixes from the run.** An unreadable book outside every region can be
+  reported (`missed` with `unreadable`), and `after` is kept on the item; before,
+  it was dropped. `photos locate` sets a photo's location for all its open items
+  at once (they had arrived as the site only). `tasks next` leaves out empty region
+  fields, about half the output.
 
 ## M3: publish
 

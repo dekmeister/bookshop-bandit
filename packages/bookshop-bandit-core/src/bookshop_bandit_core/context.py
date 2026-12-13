@@ -19,7 +19,9 @@ def build(app: App) -> dict[str, Any]:
             "match.auto_threshold": cfg.threshold("match.auto_threshold"),
             "match.margin": cfg.threshold("match.margin"),
             "match.read_confidence": cfg.threshold("match.read_confidence"),
+            "match.title_accept_confidence": cfg.threshold("match.title_accept_confidence"),
             "ingest.auto_accept": cfg.threshold("ingest.auto_accept"),
+            "ingest.auto_accept_titles": cfg.threshold("ingest.auto_accept_titles"),
         },
         "llm_provider": cfg.get("llm.provider"),
         "tag_groups": [

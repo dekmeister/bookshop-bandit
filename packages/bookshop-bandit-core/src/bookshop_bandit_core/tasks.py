@@ -86,6 +86,25 @@ def _view(row: Any, *, with_input: bool = True, with_output: bool = True) -> dic
     return out
 
 
+def brief(task: dict[str, Any]) -> dict[str, Any]:
+    """A task as an agent needs it: region hints without empty fields (most regions have no
+    OCR text or barcode) and spine as the default kind. The stored input is unchanged."""
+    inp = task.get("input")
+    if not isinstance(inp, dict) or not isinstance(inp.get("regions"), list):
+        return task
+    regions = [
+        {
+            k: v
+            for k, v in r.items()
+            if v not in (None, "", [])
+            and not (k == "kind" and v == "spine")
+            and not (k == "ocr_text" and sum(ch.isalnum() for ch in str(v)) < 3)
+        }
+        for r in inp["regions"]
+    ]
+    return {**task, "input": {**inp, "regions": regions}}
+
+
 def list_tasks(
     app: App, kind: str | None = None, status: str | None = None
 ) -> list[dict[str, Any]]:

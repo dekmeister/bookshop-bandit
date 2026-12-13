@@ -15,5 +15,10 @@ Staged items carry one or more machine-readable reason codes in `flags`.
 | `AUTHOR_AMBIGUOUS` | An author nearly matches an existing one without a shared key | Accepting creates a separate author; merge later with `authors merge` if they are the same person |
 | `CORRECTION_CONFLICT` | A reply contradicts the catalogue or another answer | Ask again, quoting both |
 
-Auto-accept (no question at all) needs all four: a valid ISBN checksum, exactly
-one provider match, a known location, and no copy of that book already held.
+Auto-accept (no question at all) needs exactly one provider match, a known
+location, and no copy of that book already held or waiting in staging. With an
+ISBN (typed, scanned, or a barcode in the photo) nothing more is needed. A
+title read from a spine is also accepted, still flagged `NO_ISBN`, when nothing
+about it is ambiguous: an author was read, the reader's confidence is at least
+`match.title_accept_confidence` (0.9), and exactly one work's title and author
+equal the reading. Different editions of that work are one match.

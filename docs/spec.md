@@ -168,18 +168,36 @@ lookup, de-duplication and event logging happen once, whatever the input. `add
 --isbn` goes through it too: exit 0 when accepted, exit 3 when staged.
 
 **Auto-accept** (`[ingest] auto_accept`, on by default) requires all of these:
-- a valid ISBN (typed, scanned, or a barcode read from a photo)
 - exactly one provider match
 - a known location (from the session, message or profile)
-- no copy of that ISBN, or of any edition of the same work, already held
+- no copy of that ISBN, or of any edition of the same work, already held, and no
+  open staged item for the same ISBN or work (a reshoot or a second copy is
+  always a question)
+- either a valid ISBN (typed, scanned, or a barcode read from a photo), or an
+  unambiguous title read (below)
 
-Everything else is staged with reason codes. **Title-only reads never auto-accept**:
-a confident spine read with one match is staged as `NO_ISBN` and resolves with one
-word. That is how SC-14 is met by construction. `--allow-duplicate` confirms an
-extra copy up front.
+**Title-only reads** (`[ingest] auto_accept_titles`, on by default) are accepted
+without an ISBN only when nothing is ambiguous:
+- the reader is sure: its confidence is at least `match.title_accept_confidence`
+  (0.9), and the item has no other flag than `NO_ISBN` (so not `PARTIAL_SPINE` or
+  `LOW_CONFIDENCE`)
+- an author was read, and the top candidate's title and an author's surname equal
+  the reading
+- no other candidate matches the reading that exactly. Candidates are grouped by
+  work first, so different editions of one work are one match. Other works (a
+  collection that contains it, a study guide, an adaptation, a translation) do not
+  show the title the spine shows, so the reading rules them out.
+
+Such a copy is recorded at work level, without an edition or ISBN, and keeps the
+`NO_ISBN` flag. Everything else is staged with reason codes. Zero false
+auto-accepts is therefore no longer guaranteed by construction: it rests on the
+reader's confidence and is measured on the evaluation set (SC-14).
+`--allow-duplicate` confirms an extra copy up front. `stage recheck [--dry-run]`
+applies the current rules again to open items, from their stored candidates.
 
 **Review groups:** each open item is in one group, by the decision it needs: `exact`
-(one clear match whose title and an author's surname equal the reading), `choose`
+(one clear match whose title and an author's surname equal the reading; usually
+held for confidence or a missing author), `choose`
 (`MULTIPLE_CANDIDATES`), `check` (one candidate with something to look at), `no_match`,
 `unreadable` and `pending`. `stage confirm ID…` accepts several `exact` items after one
 yes from a person who has seen their titles, so it keeps the rule above. It refuses the
@@ -269,8 +287,9 @@ LLM does the reading.
 
 **`read_regions` output** holds one entry per region index: `title`, `authors`,
 `series`, `publisher_mark` and `confidence`. Instead, an entry can be `unreadable`
-(with a reason), `split` (two books), `missed` (a book between regions, positioned
-by `after`), `same_book_as` (an over-split spine) or `not_a_book`.
+(with a reason), `split` (two books), `same_book_as` (an over-split spine) or
+`not_a_book`. A book outside every region goes in `missed`, positioned by `after`,
+read or `unreadable`; the position is kept on the staged item.
 `PARTIAL_SPINE` is set on a split or missed book only when it has no title, or is
 below `match.partial_confidence` (0.9). It is always set when a split region's
 barcode was copied to it.
@@ -574,9 +593,9 @@ directory. The actor comes from `$BOOKSHOP_BANDIT_ACTOR`, or else the OS user.
 | Entities | `authors\|publishers list\|edit\|merge`, `series list\|edit` |
 | Tags | `tags group add`, `tags value add`, `tags list`, `tag ID group:value`, `untag ID group:value` |
 | Locations | `locations list\|show\|add\|rename\|alias` |
-| Vision and photos | `vision prep PHOTO [--location L]`, `vision eval DATASET`, `photos list\|show` |
-| Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID …`, `stage confirm ID…`, `stage reject ID`, `stage retry` |
-| LLM tasks | `tasks list\|next\|show\|retry`, `tasks submit ID --output FILE [--full]` |
+| Vision and photos | `vision prep PHOTO [--location L]`, `vision eval DATASET`, `photos list\|show`, `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one) |
+| Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID …`, `stage confirm ID…`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
+| LLM tasks | `tasks list\|next\|show\|retry` (`next` and `show` leave out empty region fields unless `--full`), `tasks submit ID --output FILE [--full]` |
 | Feeds and reports | `feeds list\|process\|test\|release\|dismiss`, `notify test NAME`, `reports preview\|list\|show` |
 | Data | `export json [PATH]`, `import json PATH` |
 | Publish | `publish [--output NAME] [--dry-run] [--diff]` |

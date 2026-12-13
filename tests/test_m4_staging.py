@@ -92,14 +92,45 @@ def test_unknown_isbn_no_match(app2):
     assert r["status"] == "accepted"
 
 
-def test_title_path_never_auto_accepts(app2):
+def test_clear_title_read_auto_accepts(app2):
     r = ingest(
         app2, title="Piranesi", authors=["Susanna Clarke"], location="Lounge", confidence=0.95
     )
-    assert r["status"] == "staged" and r["flags"] == ["NO_ISBN"]
+    assert r["status"] == "accepted" and r["flags"] == ["NO_ISBN"]
     assert len(r["candidates"]) == 1  # two editions from the provider grouped into one work
-    r = staging.resolve(app2, r["id"])
-    assert r["status"] == "accepted"
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        {"title": "Piranesi", "authors": ["Susanna Clarke"], "confidence": 0.85},  # unsure
+        {"title": "Piranesi", "authors": ["Susanna Clarke"]},  # no confidence given
+        {"title": "Piranesi", "confidence": 0.99},  # no author read
+        {"title": "Piranesi", "authors": ["Someone Else"], "confidence": 0.99},  # not exact
+    ],
+)
+def test_title_read_held_when_unsure(app2, read):
+    r = ingest(app2, location="Lounge", **read)
+    assert r["status"] == "staged" and r["copy_id"] is None
+
+
+def test_title_auto_accept_can_be_turned_off(app2):
+    app2.config.data["ingest"]["auto_accept_titles"] = False
+    r = ingest(
+        app2, title="Piranesi", authors=["Susanna Clarke"], location="Lounge", confidence=0.95
+    )
+    assert r["status"] == "staged" and r["group"] == "exact"
+
+
+def test_same_book_staged_twice_is_held(app2):
+    first = ingest(app2, title="Piranesi", authors=["Susanna Clarke"], location="Lounge")
+    second = ingest(
+        app2, title="Piranesi", authors=["Susanna Clarke"], location="Lounge", confidence=0.99
+    )
+    assert first["status"] == "staged" and second["status"] == "staged"
+    assert "POSSIBLE_DUPLICATE" in second["flags"]
+    assert second["duplicate"]["reason"] == "staged_same_work"
+    assert second["duplicate"]["item_id"] == first["id"]
 
 
 def test_title_path_ambiguous(app2):
