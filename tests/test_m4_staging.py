@@ -140,6 +140,81 @@ def test_partial_spine(app2):
     assert "PARTIAL_SPINE" in r["flags"]
 
 
+def _flags(out):
+    return {i["input"]["title"]: set(i["flags"]) for i in out["items"]}
+
+
+def test_split_and_missed_books_read_confidently_are_not_partial(app2):
+    out = staging.add_batch(
+        app2,
+        {
+            "location": "Lounge",
+            "regions": [
+                {
+                    "index": 1,
+                    "split": True,
+                    "books": [
+                        {"title": "Cloud Atlas", "confidence": 0.95},
+                        {"title": "The Dispossessed", "confidence": 0.7},
+                        {"title": "The Hobbit"},  # no confidence given
+                    ],
+                }
+            ],
+            "missed": [
+                {"title": "Piranesi", "confidence": 0.97, "after": 1},
+                {"title": "Jonathan Strange & Mr Norrell", "confidence": 0.5, "after": 1},
+            ],
+        },
+    )
+    flags = _flags(out)
+    assert "PARTIAL_SPINE" not in flags["Cloud Atlas"]
+    assert "PARTIAL_SPINE" not in flags["Piranesi"]
+    assert "PARTIAL_SPINE" in flags["The Dispossessed"]
+    assert "PARTIAL_SPINE" in flags["The Hobbit"]
+    assert "PARTIAL_SPINE" in flags["Jonathan Strange & Mr Norrell"]
+
+
+def test_partial_confidence_is_configurable(root):
+    (root / "config.toml").write_text(
+        (root / "config.toml").read_text() + "\n[match]\npartial_confidence = 0.6\n"
+    )
+    a = App.open(root)
+    locations.add(a, "Attic/Lounge")
+    out = staging.add_batch(
+        a,
+        {
+            "location": "Lounge",
+            "missed": [{"title": "The Dispossessed", "confidence": 0.7}],
+        },
+    )
+    assert "PARTIAL_SPINE" not in _flags(out)["The Dispossessed"]
+    a.close()
+
+
+def test_split_region_barcode_never_auto_accepts_a_book(app2):
+    """The region's barcode is copied to every book in a split and belongs to one
+    of them at most: however confident the readings, none may be auto-accepted."""
+    out = staging.add_batch(
+        app2,
+        {
+            "location": "Lounge",
+            "regions": [
+                {
+                    "index": 1,
+                    "split": True,
+                    "barcode": "9781526622426",
+                    "books": [
+                        {"title": "Cloud Atlas", "confidence": 0.99},
+                        {"title": "Piranesi", "confidence": 0.99},
+                    ],
+                }
+            ],
+        },
+    )
+    assert out["accepted"] == 0
+    assert all("PARTIAL_SPINE" in f for f in _flags(out).values())
+
+
 def test_network_down_stays_pending_then_retries(app2, monkeypatch):
     real = staging.providers.lookup_isbn
 

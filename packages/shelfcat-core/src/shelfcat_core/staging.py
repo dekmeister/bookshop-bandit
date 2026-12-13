@@ -682,12 +682,14 @@ def add_batch(
         }
         if entry.get("split"):
             for book in entry.get("books") or [{}]:
-                inputs.append(_to_input({**base, **book, "partial": True}))
+                partial = _unsure(app, book, shared_code=bool(base["barcode"]))
+                inputs.append(_to_input({**base, **book, "partial": partial}))
         else:
             inputs.append(_to_input({**base, **entry}))
     for entry in batch.get("missed", []):
+        partial = _unsure(app, entry, shared_code=False)
         inputs.append(
-            _to_input({**shared, "photo_id": photo_id, **entry, "partial": True, "region": None})
+            _to_input({**shared, "photo_id": photo_id, **entry, "partial": partial, "region": None})
         )
     for entry in batch.get("items", []):
         inputs.append(_to_input({**shared, **entry}))
@@ -696,6 +698,22 @@ def add_batch(
     for n, r in enumerate(results, 1):
         r["number"] = n
     return summarise(results)
+
+
+def _unsure(app: App, book: dict[str, Any], *, shared_code: bool) -> bool:
+    """Should a book from a ``split`` or ``missed`` entry be flagged PARTIAL_SPINE?
+
+    Only when the reading may be of part of a spine: no title, or a confidence that
+    is missing or below ``match.partial_confidence``. A split region's barcode is
+    copied to every book in it and belongs to at most one of them, so a book that
+    has no ISBN of its own is always flagged there: the flag is what stops the
+    barcode's book being auto-accepted under the wrong title.
+    """
+    if shared_code and not book.get("isbn"):
+        return True
+    conf = book.get("confidence")
+    floor = app.config.threshold("match.partial_confidence", 0.9)
+    return not book.get("title") or conf is None or conf < floor
 
 
 def _region_ref(app: App, photo_id: str | None, idx: int | None) -> str | None:

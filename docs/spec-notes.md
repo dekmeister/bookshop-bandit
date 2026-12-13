@@ -100,14 +100,23 @@ what was decided. Items marked **question** need an owner decision.
   `dedupe_key` (one read_regions task per photo).
 - **Schemas** live in the core package (`shelfcat_core/schema/`) so they ship
   with it; the repo's `schema/` is a symlink to them.
-- **Vision**: classical OpenCV (deskew from spine edges, boards from a
-  long-run horizontal edge profile, spine boundaries from a per-row colour
-  difference summarised by a low percentile, same-colour merging, background
-  top-trim). OCR is batched: one Tesseract process per ~25 crops, both
+- **Vision**: classical OpenCV, working up from book edges rather than down
+  from shelf boards: long straight segments (LSD) on a coarse grid make
+  upright and flat-stack blocks, cut where books' edges stop (a board) and
+  each straightened by its own lean. Upright books are split at boundaries
+  scored on edge cover and colour change, each allowed a slight lean of its
+  own; flat piles are tracked strip by strip, since piles side by side hold
+  books of different thicknesses. Plain areas (board, wall, a paper bag) are
+  dropped. Within a pile regions run top to bottom, so region numbers and
+  `missed.after` follow reading order. OCR is batched: one Tesseract process per ~25 crops, both
   rotations. HEIC needs `pillow-heif` (optional). RapidOCR is optional.
-- **Evaluation set**: tooling and format are done (`vision eval`); the labelled
-  real photos are not, so thresholds are still defaults. See
-  docs/vision-eval.md.
+- **Evaluation set**: four labelled real photos (kept outside the repo) and
+  five synthetic cases that reproduce their failures; see docs/vision-eval.md.
+  Recall is about 0.7 on real photos, short of the 0.9 target.
+- **`PARTIAL_SPINE`** is narrower than the spec: a `split` or `missed` book is
+  flagged only without a title or below `match.partial_confidence` (0.9), and
+  always when a split region's barcode was copied to it (it belongs to one of
+  the books at most).
 
 ## M3: publish
 

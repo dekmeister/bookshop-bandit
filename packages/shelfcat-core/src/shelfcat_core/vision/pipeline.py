@@ -184,7 +184,8 @@ def analyse(app: App, image: np.ndarray, *, use_ocr: bool = True) -> list[Region
                         barcode=text,
                     )
                 )
-    regions.sort(key=lambda r: (r.row, float(r.quad[:, 0].min())))
+    # reading order: rows (blocks) in turn; along a row left to right, down a stack top to bottom
+    regions.sort(key=lambda r: (r.row, r.extra.get("order", float(r.quad[:, 0].min()))))
     return regions
 
 

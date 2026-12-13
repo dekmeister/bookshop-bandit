@@ -110,7 +110,9 @@ Write `regions.json`:
 - `confidence` is your honest confidence in the reading (0–1). Below the
   instance's `match.read_confidence` it is flagged.
 - `same_book_as`: the segmenter split one spine into several regions.
-- `split`: one region holds two or more books.
+- `split`: one region holds two or more books. Give each book its own
+  `confidence` (and `missed` entries too): a book read from a split or missed
+  without one, or below `match.partial_confidence`, is flagged `PARTIAL_SPINE`.
 - Skip categories the profile says to skip (mark them `not_a_book`).
 
 ```sh

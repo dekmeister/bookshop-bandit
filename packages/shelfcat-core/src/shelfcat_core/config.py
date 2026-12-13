@@ -18,6 +18,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "margin": 0.10,
         "top_n": 5,
         "read_confidence": 0.6,
+        "partial_confidence": 0.9,  # split/missed books read below this are PARTIAL_SPINE
         "plausible_threshold": 0.7,
     },
     "ingest": {"auto_accept": True, "default_location": None},
