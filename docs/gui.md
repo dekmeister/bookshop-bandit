@@ -47,3 +47,6 @@ Presenters read on the UI thread and send every write or lookup to a single work
 thread (`runner.py`). A user event is an `on_*` method marked `@action("cli
 command", "--options")` or `@navigation`; `tests/test_m6_parity.py` checks each
 one against the real CLI.
+
+The blocks are drawn in [structure](diagrams/structure.md#system-and-packages). The review
+groups and the actions on them are in [ingestion](diagrams/ingestion.md#review-groups-and-resolution).

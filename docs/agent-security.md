@@ -3,6 +3,7 @@
 bookshop-bandit is driven by agents that read untrusted input: words on spines,
 email bodies, filenames. The core enforces what it can; the rest is set in the
 agent session's permissions.
+The boundary the core enforces is drawn in [interfaces](diagrams/interfaces.md).
 
 ## Enforced by the core
 

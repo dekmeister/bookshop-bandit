@@ -2,6 +2,7 @@
 
 Pipeline: one allow-listed `PublicSnapshot` → publisher plugins render it →
 target plugins push the files. Privacy is enforced once, in the snapshot.
+Diagram: [publish and merge activity](diagrams/publish-merge.md).
 
 ## policy.toml
 

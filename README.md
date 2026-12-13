@@ -39,6 +39,7 @@ instance directory first, then from `~/.config/bookshop-bandit`.
 [publishing](docs/publishing.md) · [profile](docs/profile.md) ·
 [book providers](docs/providers.md) · [desktop editor](docs/gui.md) ·
 [agent security](docs/agent-security.md) · [vision evaluation](docs/vision-eval.md) ·
+[diagrams](docs/diagrams/README.md) ·
 [shelf-photo skill](skills/shelf-photo/SKILL.md)
 
 ## Development

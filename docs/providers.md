@@ -7,6 +7,8 @@ provider are built in. Others, such as Trove, plug in through the
 
 The port is in `bookshop_bandit_core.providers.base`; the HTTP helper is in
 `bookshop_bandit_core.providers.http`.
+Where the port sits among the others: [structure](diagrams/structure.md#plugin-ports).
+How lookups feed the auto-accept rule: [ingestion](diagrams/ingestion.md).
 
 ## How the core uses providers
 

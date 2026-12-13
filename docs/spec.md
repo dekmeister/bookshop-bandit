@@ -4,6 +4,8 @@ The reference design for bookshop-bandit. It describes how the system works and
 the rules it keeps. [spec-notes.md](spec-notes.md) records why decisions were taken
 and lists the open questions (marked **question**). A change to the design updates
 this file. Features not yet built are marked *(planned)*.
+Model diagrams (structure, interfaces, activities, sequence) are in
+[diagrams/](diagrams/README.md).
 
 ## Purpose and scope
 
@@ -30,6 +32,9 @@ here), lending, ebooks, reading progress, boxed sets as distinct structures
 storage management beyond keeping originals.
 
 ## Architecture
+
+Diagrams: [structure](diagrams/structure.md) (blocks and plugin ports),
+[interfaces](diagrams/interfaces.md) (one instance's parts, flows and trust boundary).
 
 Each instance has one SQLite database, the core services and two front ends: the
 CLI for agents and a local GUI for people. Instances never talk to each other. Each
@@ -163,6 +168,8 @@ values sorted by primary key, so export → import → export gives identical by
 
 ## Ingestion and matching
 
+Diagram: [ingestion activity](diagrams/ingestion.md).
+
 Every channel ends in one service, `ingest(item) → accepted | staged`. Validation,
 lookup, de-duplication and event logging happen once, whatever the input. `add
 --isbn` goes through it too: exit 0 when accepted, exit 3 when staged.
@@ -256,6 +263,8 @@ A provider can also offer `BatchSearch`. Secrets go under `[<name>]` in
 - A barcode that isn't an ISBN is staged as `NO_ISBN`, with the raw code kept.
 
 ## Photo pipeline
+
+Diagram: [shelf-photo sequence](diagrams/shelf-photo.md).
 
 `vision prep PHOTO --location L` turns one large shelf photo into numbered regions,
 legible crops and machine hints. Claude then reads each spine at full detail instead
@@ -406,6 +415,8 @@ the normal auto-accept rule (`[ingest] auto_accept = false` stages everything).
 
 ## Visibility and publishing
 
+Diagram: [publish and merge activity](diagrams/publish-merge.md).
+
 Publishing is a pipeline with three stages:
 1. one allow-listed `PublicSnapshot`
 2. `Publisher` plugins that render it
@@ -451,6 +462,8 @@ field and row. Every registered publisher runs against it, and the test fails if
 sentinel appears in any output byte. Photos and crops are never published.
 
 ## Multiple instances and merging
+
+Diagram: [publish and merge activity](diagrams/publish-merge.md).
 
 Each instance publishes a complete snapshot, not a delta, so merging is stateless
 and idempotent, and a deletion shows up as an absence. An instance is defined by its
@@ -500,6 +513,8 @@ for the viewer project.
   `POSSIBLE_DUPLICATE` when a book is held elsewhere.
 
 ## Skills
+
+Diagram: [shelf-photo sequence](diagrams/shelf-photo.md).
 
 Skills are generic procedures. Everything specific to a household comes from data.
 - **First step:** a skill always begins with `bookshop-bandit context --json`. It
@@ -606,6 +621,8 @@ The skills' commands have JSON shapes fixed in `schema/cli/*.json`, enforced by
 contract tests.
 
 ## Operations and security
+
+Diagram: [interfaces](diagrams/interfaces.md) shows the untrusted-input boundary.
 
 Operations detail is in [operations.md](operations.md). Agent permissions are in
 [agent-security.md](agent-security.md).
