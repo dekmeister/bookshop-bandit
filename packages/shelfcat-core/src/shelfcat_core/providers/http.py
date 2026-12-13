@@ -1,4 +1,14 @@
-"""Shared HTTP plumbing for providers: api_cache, pacing, retry and rate-limit cooldown."""
+"""HTTP for book providers, built-in or plugin: api_cache, pacing, retry and 429 cooldown.
+
+    self.http = CachedHttp(app, name, agent=user_agent(contact), min_interval=1.0)
+    data = self.http.get_json(url, params, redact={"key"})   # None for a 404
+
+``get_json`` caches answers (404s too) in ``api_cache`` for ``providers.cache_ttl_days``,
+keeps to ``min_interval`` between requests (``providers.min_interval`` overrides it),
+retries network errors and 5xx, and raises ``ProviderError`` when it gives up. After an
+HTTP 429 it skips the source for ``providers.rate_limit_cooldown`` seconds. Tests can
+inject an ``httpx`` transport with ``app.override("http.<name>", ...)``.
+"""
 
 from __future__ import annotations
 

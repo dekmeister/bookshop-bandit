@@ -5,9 +5,10 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from shelfcat_core import providers, staging
+from shelfcat_core import plugins, providers, staging
 from shelfcat_core.app import App
-from shelfcat_core.errors import ProviderError
+from shelfcat_core.errors import ProviderError, UsageError
+from shelfcat_core.providers import BatchSearch, Candidate
 from shelfcat_core.providers.googlebooks import GoogleBooks
 from shelfcat_core.providers.openlibrary import OpenLibrary
 
@@ -319,3 +320,113 @@ def test_google_only_asked_when_nothing_is_plausible(netapp):
     assert not google_calls(netapp)
     add(netapp, ("Emma", "Austen"))
     assert len(google_calls(netapp)) == 1
+
+
+# -- the provider port: third-party plugins load by name ---------------------------------
+
+
+class ShelfListProvider:
+    """A third-party plugin: answers from an ISBN list in its own config table."""
+
+    built: list[tuple[str, dict]] = []
+
+    def __init__(self, app, name, cfg):
+        self.name = name
+        self.titles = cfg["titles"]
+        ShelfListProvider.built.append((name, cfg))
+
+    def lookup_isbn(self, isbn13):
+        title = self.titles.get(isbn13)
+        return Candidate(provider=self.name, title=title, isbn13=isbn13) if title else None
+
+    def search(self, title, author=None):
+        return [Candidate(provider=self.name, title=t) for t in self.titles.values() if t == title]
+
+
+class NoSearch:
+    def __init__(self, app, name, cfg):
+        self.name = name
+
+    def lookup_isbn(self, isbn13):
+        return None
+
+
+@pytest.fixture
+def thirdparty(monkeypatch):
+    monkeypatch.setitem(
+        plugins.BUILTIN["shelfcat.providers"], "shelflist", "test_m1_providers:ShelfListProvider"
+    )
+    monkeypatch.setitem(
+        plugins.BUILTIN["shelfcat.providers"], "nosearch", "test_m1_providers:NoSearch"
+    )
+    ShelfListProvider.built = []
+
+
+def test_plugin_provider_loads_by_name_with_its_own_config(root, thirdparty):
+    (root / "config.toml").write_text("""
+[providers]
+order = ["fixture", "local"]
+min_interval = 0
+
+[providers.local]
+plugin = "shelflist"
+titles = {"9780306406157" = "Local History"}
+""")
+    a = App.open(root)
+    assert [p.name for p in a.providers] == ["fixture", "local"]
+    assert ShelfListProvider.built == [
+        ("local", {"plugin": "shelflist", "titles": {"9780306406157": "Local History"}})
+    ]
+    found = providers.lookup_isbn(a, "9780306406157")  # not in the fixture: falls back
+    assert found.title == "Local History" and found.provider == "local"
+    assert found.provenance["title"] == "local"
+    a.close()
+
+
+def test_provider_without_the_port_is_refused_at_load(root, thirdparty):
+    (root / "config.toml").write_text('[providers]\norder = ["nosearch"]\n')
+    a = App.open(root)
+    with pytest.raises(UsageError, match="does not implement BookProvider"):
+        a.providers
+    a.close()
+
+
+def test_setting_is_not_taken_for_a_provider(root):
+    (root / "config.toml").write_text('[providers]\norder = ["timeout"]\ntimeout = 5\n')
+    a = App.open(root)
+    with pytest.raises(UsageError, match="is a setting"):
+        a.providers
+    a.close()
+
+
+def test_injected_provider_replaces_the_configured_one(app):
+    fake = ShelfListProvider(app, "fixture", {"titles": {"9780306406157": "Injected"}})
+    app.override("provider.fixture", fake)
+    assert providers.lookup_isbn(app, "9780306406157").title == "Injected"
+
+
+def test_only_a_batch_searching_first_provider_gets_batches(netapp):
+    assert isinstance(OpenLibrary(netapp), BatchSearch)
+    assert not isinstance(GoogleBooks(netapp), BatchSearch)
+    netapp.providers = [GoogleBooks(netapp), OpenLibrary(netapp)]
+    assert providers.search_batch(netapp, [("Piranesi", "Clarke"), ("Dune", "Herbert")]) == []
+    assert not netapp.calls
+
+
+def test_fixture_path_comes_from_its_table(root):
+    (root / "books.json").rename(root / "shelf.json")
+    (root / "config.toml").write_text(
+        '[providers]\norder = ["fixture"]\n\n[providers.fixture]\npath = "shelf.json"\n'
+    )
+    a = App.open(root)
+    assert providers.lookup_isbn(a, "9780261102217") is not None
+    a.close()
+
+
+def test_built_in_plugin_runs_under_another_name(netapp):
+    netapp.config.data["providers"]["order"] = ["ol"]
+    netapp.config.data["providers"]["ol"] = {"plugin": "openlibrary", "contact": "x@example.org"}
+    netapp.providers = None
+    c = providers.lookup_isbn(netapp, "9781526622426")
+    assert c.provider == "ol"
+    assert netapp.providers[0].http.client.headers["user-agent"].endswith(" (x@example.org)")

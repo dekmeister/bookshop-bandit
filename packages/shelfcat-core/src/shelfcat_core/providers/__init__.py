@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ..errors import ProviderError
+from ..errors import ProviderError, UsageError
 from ..plugins import load
-from .base import AuthorRef, BookProvider, Candidate
+from .base import AuthorRef, BatchSearch, BookProvider, Candidate
 
 __all__ = [
     "AuthorRef",
+    "BatchSearch",
     "BookProvider",
     "Candidate",
+    "build_provider",
     "build_providers",
     "lookup_isbn",
     "search",
@@ -37,12 +39,29 @@ MERGE_FIELDS = (
 )
 
 
+def build_provider(app, name: str) -> BookProvider:
+    """The provider configured as ``name``: ``plugin(app, name, cfg)`` with its own
+    ``[providers.<name>]`` table, or an instance injected as ``provider.<name>``."""
+    injected = app.overridden(f"provider.{name}")
+    if injected:
+        return injected
+    cfg = app.config.get(f"providers.{name}")
+    if cfg is None:
+        cfg = {}
+    elif not isinstance(cfg, dict):
+        raise UsageError(f"providers.{name} is a setting, so it cannot name a provider")
+    plugin = cfg.get("plugin", name)
+    provider = load("shelfcat.providers", plugin)(app, name, dict(cfg))
+    if not isinstance(provider, BookProvider):
+        raise UsageError(
+            f"provider plugin '{plugin}' does not implement BookProvider"
+            " (name, lookup_isbn, search)"
+        )
+    return provider
+
+
 def build_providers(app) -> list[BookProvider]:
-    out = []
-    for name in app.config.get("providers.order", []):
-        cls = load("shelfcat.providers", name)
-        out.append(cls(app))
-    return out
+    return [build_provider(app, name) for name in app.config.get("providers.order", [])]
 
 
 def merge_candidates(cands: list[Candidate]) -> Candidate | None:
@@ -115,7 +134,7 @@ def search_batch(app, queries: list[tuple[str, str]]) -> list[Candidate]:
     """
     size = int(app.config.get("providers.batch_size", 20))
     first = app.providers[0] if app.providers else None
-    if size < 2 or len(queries) < 2 or not hasattr(first, "search_batch"):
+    if size < 2 or len(queries) < 2 or not isinstance(first, BatchSearch):
         return []
     out = []
     for start in range(0, len(queries), size):

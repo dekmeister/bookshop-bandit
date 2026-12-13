@@ -37,21 +37,19 @@ def _key(path: str | None, prefix: str = "") -> str | None:
 
 
 class OpenLibrary:
-    name = "openlibrary"
+    """BookProvider and BatchSearch. Config: ``contact`` in ``[providers.<name>]``,
+    falling back to ``providers.contact``."""
 
-    def __init__(self, app, transport=None):
-        contact = app.config.get("providers.contact")
+    def __init__(self, app, name: str = "openlibrary", cfg: dict[str, Any] | None = None):
+        self.name = name
+        contact = (cfg or {}).get("contact") or app.config.get("providers.contact")
         if not contact:
             log.warning(
                 "no contact address (providers.contact in config.toml); "
                 "Open Library limits anonymous clients to 1 request a second"
             )
         self.http = CachedHttp(
-            app,
-            self.name,
-            agent=user_agent(contact),
-            min_interval=0.35 if contact else 1.0,
-            transport=transport,
+            app, name, agent=user_agent(contact), min_interval=0.35 if contact else 1.0
         )
 
     def lookup_isbn(self, isbn13: str) -> Candidate | None:

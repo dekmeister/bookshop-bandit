@@ -7,7 +7,9 @@ import time
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Override, not setdefault: a Wayland or X11 desktop often exports QT_QPA_PLATFORM already.
+# To watch the windows, run with SHELFCAT_TEST_QPA=wayland (or xcb).
+os.environ["QT_QPA_PLATFORM"] = os.environ.get("SHELFCAT_TEST_QPA", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 
 from PySide6.QtCore import QEventLoop, QMimeData, QPointF, Qt, QTimer

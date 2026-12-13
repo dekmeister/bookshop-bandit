@@ -4,7 +4,11 @@ For tests, demos and evaluation runs. Configure with:
 
     [providers]
     order = ["fixture"]
-    fixture_path = "books.json"   # relative to the instance directory
+
+    [providers.fixture]
+    path = "books.json"   # relative to the instance directory
+
+``providers.fixture_path`` is still read when the table has no ``path``.
 
 The file is a list of Candidate objects (see providers/base.py).
 """
@@ -13,16 +17,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from ..normalise import fold, normalise_title, surname
 from .base import Candidate
 
 
 class FixtureProvider:
-    name = "fixture"
-
-    def __init__(self, app, path: str | Path | None = None):
-        p = Path(path or app.config.get("providers.fixture_path", "books.json"))
+    def __init__(self, app, name: str = "fixture", cfg: dict[str, Any] | None = None):
+        self.name = name
+        p = Path(
+            (cfg or {}).get("path") or app.config.get("providers.fixture_path") or "books.json"
+        )
         if not p.is_absolute():
             p = app.root / p
         self.books = [
