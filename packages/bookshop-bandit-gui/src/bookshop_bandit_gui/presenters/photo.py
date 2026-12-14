@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from bookshop_bandit_core import photos
+from bookshop_bandit_core import locations, photos, staging
 
-from .base import Presenter, ScreenView, navigation
+from .base import Presenter, ScreenView, action, navigation
 
 
 @dataclass
@@ -26,12 +26,20 @@ class RegionShape:
 
 
 @dataclass
+class AreaShape:
+    number: int
+    polygon: list[list[float]]  # in photo pixels
+    location: str
+
+
+@dataclass
 class PhotoPage:
     id: str
     path: str
     width: int
     height: int
     regions: list[RegionShape]
+    areas: list[AreaShape]
 
 
 class PhotoView(ScreenView, Protocol):
@@ -39,9 +47,11 @@ class PhotoView(ScreenView, Protocol):
 
     def show_photo(self, page: PhotoPage | None) -> None: ...
 
+    def choose(self, question: str, options: list[str]) -> int | None: ...
+
 
 class PhotoPresenter(Presenter):
-    reads = ("photos list", "photos show")
+    reads = ("photos list", "photos show", "locations list")
 
     def __init__(self, *args: Any):
         super().__init__(*args)
@@ -92,6 +102,7 @@ class PhotoPresenter(Presenter):
                     )
                     for r in p["regions"]
                 ],
+                areas=[AreaShape(a["number"], a["polygon"], a["location"]) for a in p["areas"]],
             )
         )
 
@@ -99,6 +110,38 @@ class PhotoPresenter(Presenter):
     def on_select(self, photo_id: str) -> None:
         self.photo_id = photo_id
         self.refresh()
+
+    @action("photos area add", "--location", "--polygon")
+    def on_area(self, polygon: list[tuple[float, float]]) -> None:
+        """A location area was drawn on the photo: ask where it is."""
+        photo_id = self.photo_id
+        places = locations.flat(self.app)
+        if not photo_id:
+            return
+        if not places:
+            self.view.show_message("Add a location first (locations add).", error=True)
+            return
+        n = self.view.choose("Where are the books in this area?", [x["path"] for x in places])
+        if n is None:
+            return
+        self._run(
+            lambda app: staging.add_area(app, photo_id, places[n]["id"], polygon),
+            lambda res: self.view.show_message(
+                f"Area {res['area']['number']}: {res['area']['location']}"
+                f" · {res['moved']} books moved"
+            ),
+        )
+
+    @action("photos area remove")
+    def on_remove_area(self, number: int) -> None:
+        photo_id = self.photo_id
+        area = next((a for a in self.photo["areas"] if a["number"] == number), None)
+        if area is None or not self.view.confirm(f"Remove the area “{area['location']}”?"):
+            return
+        self._run(
+            lambda app: staging.remove_area(app, photo_id, number),
+            lambda res: self.view.show_message(f"Area removed · {res['moved']} books moved"),
+        )
 
     @navigation
     def on_region(self, index: int) -> None:

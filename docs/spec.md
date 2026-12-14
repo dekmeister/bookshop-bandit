@@ -130,6 +130,7 @@ noted. Bibliographic and holdings rows carry `created` and `updated`.
 | `llm_tasks` | `kind`, `status` (queued, claimed, done, failed), `input`, `output`, `provider`, `lease_until`, `attempts`, `error`, `dedupe_key` |
 | `photos` | `sha256` (unique), `path`, `taken_at`, `source`, `width`, `height`, `location_id`, `prep_dir` |
 | `photo_regions` | `photo_id`, `idx` (the region number), `kind` (spine, cover, barcode), `bbox`, `quad` (the four corners, correctable by a person), `rotation`, `crop_path`, `ocr_text`, `ocr_confidence`, `barcode`, `ingest_item_id`, `copy_id` |
+| `photo_areas` | `photo_id`, `idx` (the area number), `location_id`, `polygon` (corners in photo pixels, JSON) |
 | `feed_receipts` | key (`feed`, `message_id`); `status` (processing, processed, failed, quarantined, unrouted), `sender`, `subject`, `ingest_item_ids`, `task_ids`, `attempts`, `error` (the checks, or the last error), `acked`, `dismissed` |
 | `reports` / `report_items` | `channel`, `sent`, `in_reply_to`, `thread_ref`, `subject`, `body` / `number`, `entity`, `entity_id`, `question` |
 | `field_provenance`, `api_cache`, `events`, `meta` | Per-field source; raw provider responses; the append-only change log (enforced by triggers); key-value metadata |
@@ -211,6 +212,13 @@ yes from a person who has seen their titles, so it keeps the rule above. It refu
 whole call if any item is not `exact`. An item that turns out to be a second copy of
 one accepted in the same call is left staged as `POSSIBLE_DUPLICATE`. Spine matches
 identify the work, so books confirmed this way usually have no edition or ISBN.
+
+**Seen again:** a staged photo item can be settled as a copy already held, showing
+up in another photo (`stage resolve ID --same-copy`, or `--copy COPY_ID` when
+several copies are held). Nothing is added: the item is accepted against that copy,
+the region is linked to it and its `last_seen` is updated. A person decides this; a
+report reply cannot. One photo cannot show a copy twice. Recognising repeats
+without being told is *(planned)*.
 
 **Network down:** the item stays `pending` (not a question for a person). `stage
 retry` and `run` try it again.
@@ -294,6 +302,28 @@ LLM does the reading.
    - `sheets/NN.jpg`, contact sheets of about 10 rotated crops each
    - `crops/`
    - `manifest.json`
+
+### Location areas
+
+A polygon drawn on a photo (at least three corners) stands for a location: `photos
+area add PHOTO --location L --polygon "x,y x,y x,y"`. A book is in an area when the
+centre of its outline is inside it, and where areas overlap the smallest wins.
+Areas can be drawn before or after the books are read, and they apply to copies
+already catalogued as well as to open items. Books missed by every region have no
+position, so no area covers them.
+
+Where a copy goes:
+- The latest photo it was seen in decides, by when the photo was taken (or added,
+  if it carries no time), whatever order the photos are processed in.
+- A location a person gave after the photo was taken (`move`, or typed while
+  resolving) outranks it.
+- A later photo with no area there moves the copy only if its location is elsewhere:
+  "in the attic" does not undo "on that shelf of the attic".
+- Removing an area, or dragging a book's corners out of it, puts the copy back where
+  the rest of the evidence has it.
+
+Only copies an area has a say in are moved. Moves made this way are logged as
+`copy.place`.
 
 **`read_regions` output** holds one entry per region index: `title`, `authors`,
 `series`, `publisher_mark` and `confidence`. Instead, an entry can be `unreadable`
@@ -667,7 +697,9 @@ quicker by eye. Guide: [gui.md](gui.md).
   Locations, it is managed by it) or a pencil (kept by hand). On every screen `Ctrl+F` searches the catalogue and `F5`
   redraws; on Catalogue `Ctrl+S` saves and `Delete` removes. Table columns sort by
   clicking their headers.
-- **Photos:** regions overlaid on the photo.
+- **Photos:** regions overlaid on the photo, with its location areas. *Draw area*
+  outlines one and asks where it is; right-click removes it. On Review, `c` settles a
+  possible duplicate as the same copy seen again.
 - **Catalogue:** a flat list of works. Selecting one shows the whole book: its work,
   an edition and a copy, each with a switch to the others when there are several,
   and the copy's shelf photos at the three levels. Edit, move, tag, remove, and
@@ -700,8 +732,8 @@ directory. The actor comes from `$BOOKSHOP_BANDIT_ACTOR`, or else the OS user.
 | Entities | `authors\|publishers list\|edit\|merge`, `series list\|edit` |
 | Tags | `tags group add`, `tags value add`, `tags list`, `tag ID group:value`, `untag ID group:value` |
 | Locations | `locations list\|show\|add\|rename\|alias` |
-| Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos outline PHOTO REGION --quad "x,y x,y x,y x,y"` (correct a region's corners; the crop is cut again and the old corners stay in the event log), `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one) |
-| Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID …`, `stage confirm ID…`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
+| Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos outline PHOTO REGION --quad "x,y x,y x,y x,y"` (correct a region's corners; the crop is cut again and the old corners stay in the event log), `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one), `photos area add PHOTO --location L --polygon …`, `photos area remove PHOTO N` |
+| Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID … [--same-copy] [--copy ID]`, `stage confirm ID…`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
 | LLM tasks | `tasks list\|next\|show\|retry` (`next` and `show` leave out empty region fields unless `--full`), `tasks submit ID --output FILE [--full]`, `tasks run [--provider N] [--kind K] [--limit N]` |
 | Feeds and reports | `feeds list\|process\|test\|release\|dismiss`, `notify test NAME`, `reports preview\|list\|show` |
 | Data | `export json [PATH]`, `import json PATH` |

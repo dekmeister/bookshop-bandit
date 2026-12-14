@@ -171,7 +171,8 @@ accepted without a question. Then:
   > Added 23 books to Attic/Study/Case 2. Five need a decision:
   > 1. *Piranesi* — 2020 hardback or 2021 paperback?
   > 2. Region 14 — too much glare to read. Skip, or tell me the title?
-  > 3. *The Hobbit* — you already have a copy in the Lounge. Another copy?
+  > 3. *The Hobbit* — you already have a copy in the Lounge. Another copy, or
+  >    that one seen again?
 
 - **More than that:** summarise by group first, for example "41 are clear matches,
   12 need a choice between candidates, 6 found nothing, 3 were unreadable". Offer
@@ -191,10 +192,19 @@ bookshop-bandit stage resolve ID --answer "2" --json            # short answers
 bookshop-bandit stage resolve ID --pick 2 --json                # candidate number
 bookshop-bandit stage resolve ID --isbn 9780… --json
 bookshop-bandit stage resolve ID --confirm-duplicate --json
+bookshop-bandit stage resolve ID --same-copy --json             # the held copy, seen again
 bookshop-bandit stage resolve ID --location "Site/Room/Case" --json
 bookshop-bandit stage resolve ID --manual --set title="…" --set authors="A; B" --set year=1950 --json
 bookshop-bandit stage reject ID --reason "not a book" --json
 ```
+
+For a possible duplicate, `--confirm-duplicate` adds another copy, and
+`--same-copy` adds nothing: the held copy is recorded as seen in this photo, and
+moves if this is its latest location. Use it only when the user says it is the same
+book. With several copies held, the error lists them; repeat with `--copy COPY_ID`.
+
+The user can outline shelves on a photo so that the books inside take that location
+(the GUI's *Draw area*, or `photos area add`). Only do it when they ask.
 
 To confirm the `exact` group together: list its titles (`stage list --group exact
 --photo PHOTO_ID --json`) and show them to the user as a numbered list. Ask for one

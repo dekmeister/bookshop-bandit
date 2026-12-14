@@ -69,6 +69,7 @@ class ItemView:
     can_retry: bool = False
     context: Context | None = None
     count: int = 1  # more than one: several are selected and only the number is shown
+    can_be_held: bool = False  # it may be a copy already held, seen again on its photo
 
 
 @dataclass
@@ -104,6 +105,8 @@ class ReviewView(ScreenView, Protocol):
     def show_locations(self, rows: list[tuple[str, str]], selected: str | None) -> None: ...
 
     def focus_location(self) -> None: ...
+
+    def choose(self, question: str, options: list[str]) -> int | None: ...
 
     def edit_form(self, title: str, values: dict[str, str]) -> dict[str, str] | None: ...
 
@@ -262,6 +265,8 @@ class ReviewPresenter(Presenter):
                 overview=photo.get("overview"),
                 can_retry=item["state"] == "pending",
                 context=self._context(photo),
+                can_be_held="POSSIBLE_DUPLICATE" in item["flags"]
+                and photo.get("region") is not None,
             )
         )
         self.view.show_candidates([_candidate_row(c) for c in item["candidates"]])
@@ -357,6 +362,35 @@ class ReviewPresenter(Presenter):
     def on_pick(self, number: int) -> None:
         if self._one() and self._candidate(number):
             self._resolve(pick=number)
+
+    @action("stage resolve", "--same-copy", "--pick", "--copy")
+    def on_same_copy(self, number: int = 1) -> None:
+        """Not another copy: the one already held, seen again on this photo."""
+        item = self.current
+        if not item or not self._one() or not self._candidate(number):
+            return
+        copies = staging.seen_again_choices(self.app, item["id"], number)
+        n = 0
+        if len(copies) > 1:
+            n = self.view.choose(
+                "Which copy is it?", [c["location"] or "no location" for c in copies]
+            )
+        if n is None:
+            return
+
+        def command(app: App) -> dict[str, Any]:
+            return staging.resolve(app, item["id"], same_copy=True, copy_id=copies[n]["copy_id"])
+
+        def done(res: dict[str, Any]) -> None:
+            where = locations.path_of(
+                self.app,
+                self.app.db.scalar(
+                    "SELECT location_id FROM copies WHERE id = ?", (res["copy_id"],)
+                ),
+            )
+            self.view.show_message(f"Seen again: {_read_title(item)}, at {where or 'no location'}")
+
+        self._run(command, done)
 
     @action("stage resolve", "--pick", "--set")
     def on_edit(self, number: int = 1) -> None:

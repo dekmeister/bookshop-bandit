@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from . import areas
 from . import catalogue as cat
 from . import locations, providers, tags, timeutil
 from .app import App
@@ -61,6 +62,7 @@ class IngestInput(BaseModel):
     year: int | None = None
     format: str | None = None
     location: str | None = None
+    location_by_hand: bool = False  # a person gave it: it outranks the photo's areas
     confidence: float | None = None  # reader's confidence (LLM), 0..1
     unreadable: str | None = None
     partial: bool = False
@@ -97,6 +99,18 @@ def _location(app: App, item: IngestInput) -> str | None:
     if not text:
         return None
     return locations.resolve(app, text, required=False)
+
+
+def _area(app: App, photo_id: str | None, region: int | None, by_hand: bool) -> str | None:
+    if by_hand or not photo_id or region is None:
+        return None
+    return areas.location_at(app, photo_id, region)
+
+
+def item_location(app: App, raw: dict[str, Any]) -> str | None:
+    """Where a staged item is: the photo area it is in, else the location it came with."""
+    by_hand = raw.get("location_by_hand", False)
+    return _area(app, raw.get("photo_id"), raw.get("region"), by_hand) or raw.get("location_id")
 
 
 def _author_flags(app: App, cand: Candidate) -> tuple[list[str], list[dict[str, Any]]]:
@@ -241,7 +255,9 @@ def assess(
     """
     cfg = app.config
     a = Assessment()
-    a.location_id = _location(app, item)
+    a.location_id = _area(app, item.photo_id, item.region, item.location_by_hand) or _location(
+        app, item
+    )
     if not a.location_id:
         a.flags.append("NO_LOCATION")
     if item.unreadable:
@@ -366,12 +382,15 @@ def _accept(
     app: App,
     item_id: str,
     cand: Candidate,
-    location_id: str | None,
     item: IngestInput,
     resolution: dict[str, Any] | None = None,
 ) -> str:
     res = cat.upsert_candidate(app, cand)
-    cid = cat.add_copy(app, res["edition_id"], location_id, notes=item.notes)
+    raw = json.loads(app.db.scalar("SELECT raw FROM ingest_items WHERE id = ?", (item_id,)))
+    base = raw.get("location_id")
+    cid = cat.add_copy(app, res["edition_id"], base, notes=item.notes)
+    if raw.get("location_by_hand") or (base and not item.photo_id):
+        app.log("copy.locate_by_hand", "copy", cid, {"location": locations.path_of(app, base)})
     tags.apply_specs(app, cid, _route_tags(app, item))
     app.db.update(
         "ingest_items",
@@ -388,6 +407,9 @@ def _accept(
             "UPDATE photo_regions SET copy_id = ? WHERE photo_id = ? AND idx = ?",
             (cid, item.photo_id, item.region),
         )
+    # an area of the photo may put it somewhere finer than the location it came with
+    if item.photo_id and (moved := areas.place(app, cid)):
+        tags.apply_location_defaults(app, cid, moved)
     app.log("ingest.accept", "ingest_item", item_id, {"copy_id": cid, "work_id": res["work_id"]})
     return cid
 
@@ -404,14 +426,15 @@ def ingest(
     if looked is None:
         looked = look_up(app, item, found=found)  # before the write lock, not inside it
     a = assess(app, item, looked=looked)
+    base = _location(app, item)  # without the areas, which may be redrawn later
     raw = item.model_dump(exclude_defaults=True)
     raw["source"] = item.source
     if a.isbn13:
         raw["isbn13"] = a.isbn13
     if item.barcode and not a.isbn13:
         raw["raw_code"] = clean_code(item.barcode)
-    if a.location_id:
-        raw["location_id"] = a.location_id
+    if base:
+        raw["location_id"] = base
     with app.write() as db:
         db.insert(
             "ingest_items",
@@ -434,7 +457,7 @@ def ingest(
             )
         app.log("ingest.stage", "ingest_item", item_id, {"source": item.source, "flags": a.flags})
         if _auto_accept_allowed(app, item, a):
-            _accept(app, item_id, a.chosen, a.location_id, item)
+            _accept(app, item_id, a.chosen, item)
     return view(app, item_id, assessment=a)
 
 
@@ -473,7 +496,7 @@ def view(
             )
             if k in raw
         },
-        "location": locations.path_of(app, raw.get("location_id")),
+        "location": locations.path_of(app, item_location(app, raw)),
         "candidates": [{"number": i, **candidate_summary(c)} for i, c in enumerate(cands, 1)],
         "copy_id": r["copy_id"],
         "photo": _photo_of(app, r, raw),
@@ -591,11 +614,21 @@ def resolve(
     set_fields: dict[str, str] | None = None,
     answer: str | None = None,
     reject: bool = False,
+    same_copy: bool = False,
+    copy_id: str | None = None,
 ) -> dict[str, Any]:
-    """Resolve a staged item. Accepts when a candidate and a location are settled."""
+    """Resolve a staged item. Accepts when a candidate and a location are settled.
+
+    ``same_copy`` (or ``copy_id``) says it is a copy already held, seen again in this photo:
+    nothing is added, and that copy goes where its latest photo shows it.
+    """
     row, item, cands = _load(app, item_id)
     if row["status"] in ("accepted", "rejected"):
         raise UsageError(f"item is already {row['status']}")
+    if same_copy or copy_id:
+        if isbn or location or manual or set_fields or answer or reject or confirm_duplicate:
+            raise UsageError("'same copy' goes only with a candidate number or a copy ID")
+        return _same_copy(app, item_id, item, pick, copy_id)
     if answer:
         parsed = interpret_answer(answer, cands)
         if not parsed:
@@ -614,12 +647,14 @@ def resolve(
         return reject_item(app, item_id)
 
     raw = json.loads(row["raw"])
+    if raw.get("location_id"):
+        item.location = raw["location_id"]
     if location:
         loc_id = locations.resolve(app, location)
-        item.location = loc_id
-        raw["location_id"] = loc_id
-    elif raw.get("location_id"):
-        item.location = raw["location_id"]
+        # the location it already shows, sent back by a form, is not a person's choice
+        if loc_id != item_location(app, raw):
+            item.location = raw["location_id"] = loc_id
+            item.location_by_hand = raw["location_by_hand"] = True
     item.confirm_duplicate = confirm_duplicate or item.confirm_duplicate
     set_fields = set_fields or {}
 
@@ -675,7 +710,7 @@ def resolve(
         if set_fields.get("title") and not manual:
             chosen.title = set_fields["title"]
 
-    loc_id = raw.get("location_id")
+    loc_id = item_location(app, raw)
     problems, codes = [], []  # people read the text; presenters and agents branch on the codes
     if lookup_failed:
         problems.append(f"the ISBN lookup failed, try again later: {lookup_failed}")
@@ -704,7 +739,6 @@ def resolve(
                 app,
                 item_id,
                 chosen,
-                loc_id,
                 item,
                 {
                     "pick": pick,
@@ -723,6 +757,79 @@ def resolve(
         if "confirm_duplicate" in codes:
             out["duplicate"] = dup
     return out
+
+
+def seen_again_choices(app: App, item_id: str, pick: int | None = None) -> list[dict[str, Any]]:
+    """The held copies a staged photo item could be another sighting of: those of its book
+    (candidate ``pick``, else the first) that are not already in the same photo."""
+    _row, item, cands = _load(app, item_id)
+    if not 1 <= (pick or 1) <= len(cands):
+        raise UsageError("choose which book it is (--pick N), or give the copy (--copy)")
+    dup = cat.duplicate_info(app, cands[(pick or 1) - 1])
+    if not dup:
+        raise UsageError("no held copy of that book")
+    free = [c for c in dup["copies"] if _not_in(app, c["id"], item.photo_id)]
+    if not free:
+        raise UsageError("that copy is already in this photo")
+    return [
+        {"copy_id": c["id"], "location": locations.path_of(app, c["location_id"])} for c in free
+    ]
+
+
+def _not_in(app: App, copy_id: str, photo_id: str | None) -> bool:
+    """One photo cannot show the same copy twice."""
+    return all(s["photo_id"] != photo_id for s in areas.sightings(app, copy_id))
+
+
+def _same_copy(
+    app: App,
+    item_id: str,
+    item: IngestInput,
+    pick: int | None,
+    copy_id: str | None,
+) -> dict[str, Any]:
+    """Settle a staged photo item as another sighting of a held copy."""
+    if not item.photo_id or item.region is None:
+        raise UsageError("only a book outlined on a photo can be a copy seen again")
+    with app.write() as db:
+        if copy_id:
+            if not db.one(
+                f"SELECT 1 FROM copies WHERE id = ? AND status IN {cat.ACTIVE_COPY}", (copy_id,)
+            ):
+                raise NotFound(f"no held copy {copy_id}")
+            if not _not_in(app, copy_id, item.photo_id):
+                raise UsageError("that copy is already in this photo")
+            cid = copy_id
+        else:
+            free = seen_again_choices(app, item_id, pick)
+            if len(free) > 1:
+                raise UsageError(
+                    "several copies are held; say which with --copy", data={"copies": free}
+                )
+            cid = free[0]["copy_id"]
+        db.update(
+            "ingest_items",
+            {"id": item_id},
+            {
+                "status": "accepted",
+                "copy_id": cid,
+                "resolved": timeutil.now(),
+                "resolution": {"same_copy": True, "by": app.actor},
+            },
+        )
+        db.conn.execute(
+            "UPDATE photo_regions SET copy_id = ? WHERE photo_id = ? AND idx = ?",
+            (cid, item.photo_id, item.region),
+        )
+        photo = db.one("SELECT taken_at, created FROM photos WHERE id = ?", (item.photo_id,))
+        seen = photo["taken_at"] or photo["created"]
+        db.conn.execute(
+            "UPDATE copies SET last_seen = ? WHERE id = ? AND coalesce(last_seen, '') < ?",
+            (seen, cid, seen),
+        )
+        app.log("ingest.same_copy", "ingest_item", item_id, {"copy_id": cid})
+        areas.place(app, cid, seen_again=True)
+    return view(app, item_id)
 
 
 def reject_item(app: App, item_id: str, reason: str | None = None) -> dict[str, Any]:
@@ -799,9 +906,8 @@ def recheck(app: App, *, dry_run: bool = False, photo_id: str | None = None) -> 
                 app.log("ingest.recheck", "ingest_item", r["id"], {"flags": a.flags})
         if not dry_run:
             for item_id in accepted:
-                row, item, cands = _load(app, item_id)
-                raw = json.loads(row["raw"])
-                _accept(app, item_id, cands[0], raw.get("location_id"), item, {"recheck": True})
+                _row, item, cands = _load(app, item_id)
+                _accept(app, item_id, cands[0], item, {"recheck": True})
     return {
         "dry_run": dry_run,
         "checked": sum(held.values()) + len(accepted),
@@ -852,6 +958,49 @@ def locate_photo(app: App, photo_id: str, location: str) -> dict[str, Any]:
     }
 
 
+def add_area(app: App, photo_id: str, location: str, polygon: list[list[float]]) -> dict[str, Any]:
+    """Draw a location area on a photo. Copies and open items inside it take its location."""
+    with app.write():
+        number = areas.insert(app, photo_id, location, polygon)
+        moved = apply_areas(app, photo_id)
+    area = next(a for a in areas.of_photo(app, photo_id) if a["number"] == number)
+    return {"area": area, "moved": moved}
+
+
+def remove_area(app: App, photo_id: str, number: int) -> dict[str, Any]:
+    """Delete a location area, undoing what it alone had placed."""
+    with app.write():
+        areas.delete(app, photo_id, number)
+        moved = apply_areas(app, photo_id)
+    return {"number": number, "moved": moved}
+
+
+def apply_areas(app: App, photo_id: str) -> int:
+    """Bring the photo's copies and open items up to date with its areas. Returns how
+    many copies moved."""
+    copies = app.db.all(
+        "SELECT copy_id AS id FROM ingest_items WHERE copy_id IS NOT NULL"
+        " AND json_extract(raw, '$.photo_id') = ?"
+        " UNION SELECT copy_id FROM photo_regions WHERE photo_id = ? AND copy_id IS NOT NULL",
+        (photo_id, photo_id),
+    )
+    moved = sum(areas.place(app, c["id"]) is not None for c in copies)
+    for r in app.db.all(
+        "SELECT id, raw, flags FROM ingest_items WHERE status IN ('pending', 'needs_input')"
+        " AND json_extract(raw, '$.photo_id') = ?",
+        (photo_id,),
+    ):
+        flags = json.loads(r["flags"])
+        wanted = set(flags) - {"NO_LOCATION"}
+        if not item_location(app, json.loads(r["raw"])):
+            wanted.add("NO_LOCATION")
+        if wanted != set(flags):
+            flags = [f for f in REASON_CODES if f in wanted]
+            app.db.update("ingest_items", {"id": r["id"]}, {"flags": flags})
+            app.log("ingest.locate", "ingest_item", r["id"], {"flags": flags})
+    return moved
+
+
 def retry_pending(app: App) -> list[dict[str, Any]]:
     """Re-run lookups for items left pending (e.g. network down on the last run)."""
     out = []
@@ -876,7 +1025,7 @@ def retry_pending(app: App) -> list[dict[str, Any]]:
             )
             app.log("ingest.retry", "ingest_item", r["id"], {"flags": a.flags})
             if _auto_accept_allowed(app, item, a):
-                _accept(app, r["id"], a.chosen, a.location_id, item)
+                _accept(app, r["id"], a.chosen, item)
         out.append(view(app, r["id"]))
     return out
 
@@ -1057,7 +1206,6 @@ def confirm(app: App, item_ids: list[str]) -> dict[str, Any]:
         accepted, left = [], []
         for item_id in item_ids:
             row, item, cands = _load(app, item_id)
-            raw = json.loads(row["raw"])
             dup = cat.duplicate_info(app, cands[0])
             if dup:
                 flags = [
@@ -1075,7 +1223,6 @@ def confirm(app: App, item_ids: list[str]) -> dict[str, Any]:
                 app,
                 item_id,
                 cands[0],
-                raw.get("location_id"),
                 item,
                 {"pick": 1, "confirm": "group", "group": "exact", "by": app.actor},
             )

@@ -356,6 +356,14 @@ to build it.
   field; clearing a required field, reusing another record's unique value or a
   non-numeric year is a usage error rather than a crash; a location cannot be
   renamed to nothing or to a sibling's name.
+- **Location areas** (issue 6, 2026-12-14). Choices the issue left open: a book is
+  placed by the centre of its outline; overlapping areas go to the smallest; "latest"
+  is the photo's time, not when the area was drawn; a location a person gave after the
+  photo outranks it, so drawing on an old photo never undoes a later `move`. Latest
+  can only apply to a copy seen in two photos, and nothing linked those before, so
+  `stage resolve --same-copy` was added. It is the manual half of the reshoot design;
+  automatic matching is not built. A report reply cannot use it, because it moves a
+  catalogued copy (SC-15).
 - **Managed by ISBN** (GitHub issue 3, 2026-12-14). A work or edition with an ISBN,
   its own or its work's (the same test as the barcode icon), is *managed*: `edit`
   refuses it without `--unlock`, and the GUI greys its fields until *Edit by

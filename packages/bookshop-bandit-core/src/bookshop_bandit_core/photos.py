@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import locations
+from . import areas, locations
 from .app import App
 from .errors import NotFound, UsageError
 from .ids import uuid7
@@ -92,6 +92,7 @@ def show_photo(app: App, photo_id: str) -> dict[str, Any]:
         "taken_at": p["taken_at"],
         "location": locations.path_of(app, p["location_id"]),
         "regions": regions,
+        "areas": areas.of_photo(app, photo_id),
     }
 
 
@@ -100,9 +101,7 @@ def of_copy(app: App, copy_id: str) -> list[dict[str, Any]]:
     on it (``quad``, in photo pixels) and the book's own crop."""
     rows = app.db.all(
         "SELECT r.photo_id, r.idx, p.created FROM photo_regions r JOIN photos p ON p.id = r.photo_id"
-        " WHERE r.copy_id = ?"
-        "  OR r.ingest_item_id IN (SELECT id FROM ingest_items WHERE copy_id = ?)"
-        "  OR r.id IN (SELECT source_ref FROM ingest_items WHERE copy_id = ?)"
+        f" WHERE {areas.SEEN_IN}"
         " ORDER BY coalesce(p.taken_at, p.created) DESC, p.id DESC, r.idx",
         (copy_id, copy_id, copy_id),
     )
@@ -156,6 +155,8 @@ def set_outline(app: App, photo_id: str, region: int, quad: list[list[float]]) -
     crop = _recrop(app, photo_id, region, quad)  # the slow part, outside the write lock
     if crop:
         values["crop_path"] = crop
+    from . import staging  # it imports the catalogue, which imports this module
+
     with app.write() as db:
         if not db.update("photo_regions", {"photo_id": photo_id, "idx": region}, values):
             raise NotFound(f"photo {photo_id} has no region {region}")
@@ -165,6 +166,7 @@ def set_outline(app: App, photo_id: str, region: int, quad: list[list[float]]) -
             photo_id,
             {"region": region, "quad": quad, "was": old["quad"]},
         )
+        staging.apply_areas(app, photo_id)  # it may have crossed an area's edge
     return next(r for r in show_photo(app, photo_id)["regions"] if r["index"] == region)
 
 

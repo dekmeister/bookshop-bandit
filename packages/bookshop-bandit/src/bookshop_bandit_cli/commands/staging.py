@@ -37,6 +37,13 @@ def _kv(pairs: list[str]) -> dict[str, str]:
     return out
 
 
+def _points(text: str, usage: str) -> list[list[float]]:
+    try:
+        return [[float(v) for v in point.split(",")] for point in text.split()]
+    except ValueError as e:
+        raise UsageError(usage) from e
+
+
 def _item_line(r: dict) -> str:
     title = r["input"].get("title") or r["input"].get("isbn13") or r["input"].get("raw_code") or "?"
     n = f"{r['number']}. " if "number" in r else ""
@@ -174,6 +181,14 @@ def register(app: typer.Typer) -> None:
         answer: Optional[str] = typer.Option(
             None, "--answer", help="Short answer: '2', 'skip', 'yes', '1994', 'hardback'."
         ),
+        same_copy: bool = typer.Option(
+            False,
+            "--same-copy",
+            help="It is the held copy, seen again in this photo: add nothing.",
+        ),
+        copy: Optional[str] = typer.Option(
+            None, "--copy", help="Which held copy was seen again (when there are several)."
+        ),
     ) -> None:
         """Resolve a staged item; it is accepted once a book and a location are settled."""
         res = staging.resolve(
@@ -186,6 +201,8 @@ def register(app: typer.Typer) -> None:
             manual=manual,
             set_fields=_kv(set_),
             answer=answer,
+            same_copy=same_copy,
+            copy_id=copy,
         )
         emit(
             {"item": res},
@@ -433,12 +450,36 @@ def register(app: typer.Typer) -> None:
         ),
     ) -> None:
         """Correct a region's four corners; its crop is cut again."""
-        try:
-            corners = [[float(v) for v in point.split(",")] for point in quad.split()]
-        except ValueError as e:
-            raise UsageError("--quad takes four x,y pairs separated by spaces") from e
+        corners = _points(quad, "--quad takes four x,y pairs separated by spaces")
         res = photos.set_outline(get_app(), photo_id, region, corners)
         emit({"region": res}, f"region {region} outline saved")
+
+    area = typer.Typer(help="Location areas drawn on a photo.", no_args_is_help=True)
+    pho.add_typer(area, name="area")
+
+    @area.command("add")
+    def area_add(
+        photo_id: str,
+        location: str = typer.Option(..., "--location", "-l", help="Where the books in it are."),
+        polygon: str = typer.Option(
+            ..., "--polygon", help="Corners as 'x,y x,y x,y ...' in photo pixels, at least three."
+        ),
+    ) -> None:
+        """Draw an area: books centred inside it are at that location. A copy seen in several
+        photos goes where the latest one shows it, unless a person has moved it since."""
+        corners = _points(polygon, "--polygon takes x,y pairs separated by spaces")
+        res = staging.add_area(get_app(), photo_id, location, corners)
+        emit(
+            res,
+            lambda d: f"area {d['area']['number']}: {d['area']['location']},"
+            f" {d['moved']} copies moved",
+        )
+
+    @area.command("remove")
+    def area_remove(photo_id: str, number: int) -> None:
+        """Delete a photo's area by its number (see photos show)."""
+        res = staging.remove_area(get_app(), photo_id, number)
+        emit(res, lambda d: f"area {d['number']} removed, {d['moved']} copies moved")
 
     @pho.command("show")
     def photos_show(photo_id: str) -> None:
@@ -447,8 +488,11 @@ def register(app: typer.Typer) -> None:
         emit(
             {"photo": res},
             lambda d: "\n".join(
-                f"{r['index']}. {r['kind']} [{r['state']}] {r['ocr_text'] or ''}"
-                for r in res["regions"]
+                [f"area {a['number']}: {a['location']}" for a in res["areas"]]
+                + [
+                    f"{r['index']}. {r['kind']} [{r['state']}] {r['ocr_text'] or ''}"
+                    for r in res["regions"]
+                ]
             )
             or "no regions",
         )

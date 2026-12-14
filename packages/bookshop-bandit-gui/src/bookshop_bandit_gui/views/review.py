@@ -1,4 +1,4 @@
-"""Review queue widgets. Keys: 1-5 pick, s skip, r or Delete reject, e edit, m by hand, i ISBN.
+"""Review queue widgets. Keys: 1-5 pick, c same copy seen again, s skip, r or Delete reject, e edit, m by hand, i ISBN.
 
 Ctrl-click, shift-click and Ctrl+A select several books, to add or reject together.
 """
@@ -75,6 +75,7 @@ class ReviewScreen(Screen):
     def __init__(self, *args):
         super().__init__(*args)
         self._count = 1  # how many books are selected
+        self._can_be_held = False
         self._item_id: str | None = None
         self._candidates: tuple | None = None  # what the candidate list was drawn from
         self._selecting = False
@@ -133,6 +134,7 @@ class ReviewScreen(Screen):
         for key, text, handler in (
             ("pick", "Add selected", self._add),
             ("e", "Edit (e)", self._edit),
+            ("c", "Same copy (c)", self._same_copy),
             ("m", "By hand (m)", lambda: self.presenter.on_manual()),
             ("i", "ISBN (i)", lambda: self.presenter.on_isbn()),
             ("s", "Skip (s)", lambda: self.presenter.on_skip()),
@@ -219,6 +221,10 @@ class ReviewScreen(Screen):
     def _edit(self) -> None:
         self.presenter.on_edit(self._selected_candidate())
 
+    def _same_copy(self) -> None:
+        if self._can_be_held:  # the key works even while the button is off
+            self.presenter.on_same_copy(self._selected_candidate())
+
     def _place_chosen(self, place_id: str) -> None:
         self.presenter.on_location(place_id)
         # so the keys work again
@@ -277,6 +283,8 @@ class ReviewScreen(Screen):
         )
         for button in self.buttons.values():
             button.setEnabled(item is not None and not many)
+        self._can_be_held = bool(item and not many and item.can_be_held)
+        self.buttons["c"].setEnabled(self._can_be_held)
         self.buttons["pick"].setText(
             f"Add top matches ({self._count})…" if many else "Add selected"
         )

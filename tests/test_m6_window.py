@@ -542,3 +542,33 @@ def test_a_photographed_copy_shows_its_photo_at_three_levels(app, window, tmp_pa
     assert photos.context._pixmap is not None and not photos.context.editable
     assert photos.crop._pixmap is not None
     assert not cat.box("work").photos.isVisibleTo(cat)
+
+
+def test_an_area_is_drawn_by_clicking_its_corners(app, window, tmp_path, monkeypatch):
+    import cv2
+
+    from bookshop_bandit_core import photos
+    from bookshop_bandit_core.vision.pipeline import prep
+    from bookshop_bandit_core.vision.synthetic import make_shelf
+
+    img, _ = make_shelf(seed=1)
+    cv2.imwrite(str(tmp_path / "s.jpg"), img)
+    res = prep(app, tmp_path / "s.jpg", location="Lounge", use_ocr=False)
+    window.shell.open_photo(res["photo_id"])
+    screen = view(window, "photo")
+    monkeypatch.setattr(screen, "choose", lambda question, options: 0)
+    canvas = screen.canvas
+    screen.draw.click()
+    frame = canvas.sceneRect()
+    corners = [frame.topLeft(), frame.topRight(), frame.bottomRight()]
+    for corner in corners:
+        point = canvas.mapFromScene(corner)
+        QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    QTest.keyClick(canvas, Qt.Key.Key_Return)
+    wait_for(lambda: len(canvas._areas) == 1)
+    assert not screen.draw.isChecked() and window.shell.current == "photo"
+    (area,) = photos.show_photo(app, res["photo_id"])["areas"]
+    assert len(area["polygon"]) == 3
+    inside = canvas.mapFromScene(frame.width() * 0.9, frame.height() * 0.1)
+    assert canvas.area_at(inside) == area["number"]
+    assert canvas.area_at(canvas.mapFromScene(5, frame.height() - 5)) is None

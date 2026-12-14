@@ -717,3 +717,39 @@ def test_candidates_link_their_isbns(app, gui):
     link = row.isbns[0]
     assert link.url == f"https://openlibrary.org/isbn/{link.isbn}"
     assert link.google_url == f"https://books.google.com/books?vid=ISBN{link.isbn}"
+
+
+def test_drawing_an_area_asks_where_and_moves_books(app, gui, photo):
+    screen, view = open_screen(gui, "photo")
+    paths = [x["path"] for x in locations.flat(app)]
+    view.choice = paths.index("Attic/Study/Case 2")
+    page = view.shown["show_photo"][0]
+    screen.on_area([(0, 0), (page.width, 0), (page.width, page.height), (0, page.height)])
+    assert view.last[0] == "Area 1: Attic/Study/Case 2 · 1 books moved"
+    (shape,) = view.shown["show_photo"][0].areas
+    assert shape.location == "Attic/Study/Case 2"
+    screen.on_remove_area(shape.number)
+    assert view.last[0] == "Area removed · 1 books moved"
+    assert view.shown["show_photo"][0].areas == []
+
+
+def test_same_copy_in_review(app, gui, photo, tmp_path):
+    import cv2
+
+    from bookshop_bandit_core.vision.pipeline import prep
+    from bookshop_bandit_core.vision.synthetic import make_shelf
+
+    img, _ = make_shelf(seed=2)
+    cv2.imwrite(str(tmp_path / "t.jpg"), img)
+    res = prep(app, tmp_path / "t.jpg", location="Attic/Study/Case 2", use_ocr=False)
+    index = next(r["index"] for r in res["regions"])
+    (item,) = staging.add_batch(
+        app, {"photo_id": res["photo_id"], "regions": [{"index": index, "title": "Piranesi"}]}
+    )["items"]
+    review, view = open_screen(gui, "review")
+    review.on_select(item["id"])
+    assert view.shown["show_item"][0].can_be_held
+    before = app.db.scalar("SELECT count(*) FROM copies")
+    review.on_same_copy(1)
+    assert view.last == ("Seen again: Piranesi, at Attic/Study/Case 2", False)
+    assert app.db.scalar("SELECT count(*) FROM copies") == before

@@ -15,8 +15,8 @@ log with source `gui`.
 
 | Screen | What it does | Same as |
 | --- | --- | --- |
-| Review | Spine crop, its place on the shelf photo, and ranked candidates | `stage list`, `stage resolve`, `stage reject`, `stage retry`, `photos outline` |
-| Photos | Shelf photo with numbered regions; click one to open its question or copy | `photos list`, `photos show` |
+| Review | Spine crop, its place on the shelf photo, and ranked candidates | `stage list`, `stage resolve [--same-copy]`, `stage reject`, `stage retry`, `photos outline` |
+| Photos | Shelf photo with numbered regions; click one to open its question or copy; draw location areas | `photos list`, `photos show`, `photos area add`, `photos area remove` |
 | Catalogue | A book's work, edition and copy at once, with the copy's shelf photos; edit, move, tag and remove; merge authors and publishers | `search`, `show`, `edit [--unlock]`, `move`, `tag`, `untag`, `set-visibility`, `remove`, `authors merge`, `publishers merge` |
 | Locations | Drag copies onto a location; add, rename, alias | `locations …`, `move` |
 | Publish preview | What the next snapshot adds, changes and removes; never pushes | `publish --dry-run --diff` |
@@ -26,6 +26,7 @@ log with source `gui`.
 | Key | Action |
 | --- | --- |
 | `1`–`5` | Add the book as that candidate |
+| `c` | Same copy seen again: add nothing (on a possible duplicate from a photo) |
 | `e` | Correct the selected candidate, then add it |
 | `m` | Enter the book by hand |
 | `i` | Look up an ISBN |
@@ -38,6 +39,17 @@ its edges outlined (to see whether it has moved since); and the book alone (what
 was read). Beside the whole photo is the book's crop, and below them its surroundings. Drag a corner to correct the outline: it is saved in the catalogue
 (`photo_regions.quad`) and the crop is cut again. Preparing the photo again with
 `--force` replaces its regions, and the corrections with them.
+
+## Location areas
+
+On Photos, *Draw area* lets you click the corners of a shelf or a pile. Double-click,
+press Enter or click the first corner again to close it, then pick the location;
+Backspace takes a corner back and Esc gives up. Every book centred inside is at that
+location, including books already catalogued. Right-click in an area to remove it.
+
+A book photographed twice goes where the latest photo shows it, unless you have
+moved it since. For that, the second sighting has to be tied to the first: answer
+the *possible duplicate* with *Same copy (c)* instead of adding another copy.
 
 ## Match colours and ISBNs
 
