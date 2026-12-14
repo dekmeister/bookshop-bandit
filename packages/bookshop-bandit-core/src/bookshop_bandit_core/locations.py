@@ -10,6 +10,7 @@ from .app import App
 from .errors import NotFound, UsageError
 from .ids import uuid7
 from .normalise import fold
+from .isbn import work_isbns
 
 KINDS = ["site", "room", "case", "shelf"]
 
@@ -97,7 +98,7 @@ def contents(app: App, loc: str | None) -> dict[str, Any]:
         where = f"c.location_id IN ({', '.join('?' * len(params))})"
     rows = app.db.all(
         "SELECT c.id, c.status, c.shelf_position, c.location_id, w.id AS work_id, w.title,"
-        " e.isbn13, e.year, e.format,"
+        " e.isbn13, e.year, e.format, e.provider_ids, e.manual,"
         " (SELECT a.name FROM work_authors wa JOIN authors a ON a.id = wa.author_id"
         "   WHERE wa.work_id = w.id ORDER BY wa.position, a.sort_name LIMIT 1) AS author"
         " FROM copies c JOIN editions e ON e.id = c.edition_id JOIN works w ON w.id = e.work_id"
@@ -110,7 +111,13 @@ def contents(app: App, loc: str | None) -> dict[str, Any]:
         "id": lid,
         "path": path_of(app, lid),
         "copies": [
-            {"number": n, **dict(r), "location": paths[r["location_id"]]}
+            {
+                "number": n,
+                **{k: r[k] for k in r.keys() if k not in ("provider_ids", "manual")},
+                "work_isbns": work_isbns(r["provider_ids"]),
+                "managed": not r["manual"] and bool(r["isbn13"] or work_isbns(r["provider_ids"])),
+                "location": paths[r["location_id"]],
+            }
             for n, r in enumerate(rows, 1)
         ],
     }

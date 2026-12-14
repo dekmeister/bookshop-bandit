@@ -146,7 +146,7 @@ target = "rsync:{tmp_path / 'nfs' / 'instances' / 'attic'}"
         published = tmp_path / d / "instances" / "attic"
         assert sorted(p.name for p in published.iterdir()) == ["catalogue.json", "manifest.json"]
     cat.add_isbn(a, "9781526622426", "Attic/Study")
-    cat.edit(a, wid(a, "9780261102217"), {"subtitle": "There and Back Again"})
+    cat.edit(a, wid(a, "9780261102217"), {"subtitle": "There and Back Again"}, unlock=True)
     res = publish(a, output="web", push=False)
     d = res["outputs"][0]["diff"]
     assert [x["title"] for x in d["added"]] == ["Piranesi"] and d["changed"][0]["fields"] == [
@@ -168,7 +168,7 @@ def make_sentinel_instance(root: Path) -> App:
     pub_loc = f"{s}site/{s}room"
     r = cat.add_isbn(a, "9780261102217", pub_loc)  # public work
     cat.edit(a, r["copy_id"], {"notes": s, "condition": s, "shelf_position": s, "acquired": s})
-    cat.edit(a, r["edition_id"], {"cover_url": "https://example.invalid/ok.jpg"})
+    cat.edit(a, r["edition_id"], {"cover_url": "https://example.invalid/ok.jpg"}, unlock=True)
     a.db.conn.execute(
         "UPDATE editions SET provider_ids = ?", (json.dumps({"x": s}),)
     )  # unlisted column
@@ -176,10 +176,10 @@ def make_sentinel_instance(root: Path) -> App:
     a.db.conn.execute("UPDATE publishers SET aliases = ?", (json.dumps([s]),))
     # private work, private edition of a public work, private author, private series, private publisher
     p = cat.add_isbn(a, "9781526622426", pub_loc)
-    cat.edit(a, p["work_id"], {"title": f"{s} private work", "subtitle": s})
+    cat.edit(a, p["work_id"], {"title": f"{s} private work", "subtitle": s}, unlock=True)
     cat.set_visibility(a, p["work_id"], "private")
     f = cat.add_isbn(a, "9780261102354", pub_loc)
-    cat.edit(a, f["edition_id"], {"format": s, "cover_url": s})
+    cat.edit(a, f["edition_id"], {"format": s, "cover_url": s}, unlock=True)
     cat.set_visibility(a, f["edition_id"], "private")
     series_id = a.db.scalar("SELECT series_id FROM works WHERE id = ?", (f["work_id"],))
     cat.edit(a, series_id, {"name": s})

@@ -37,10 +37,14 @@ class App:
                 data={"path": str(root)},
             )
         db = Database(path)
-        db.migrate()
+        applied = db.migrate()
         app = cls(root, db, **kw)
         if not db.one("SELECT id FROM instance"):
             raise UsageError(f"{root} has a database but no instance row; re-run init")
+        if 6 in applied:  # the outlines were only in the manifests until now
+            from .photos import backfill_outlines
+
+            backfill_outlines(app)
         return app
 
     @classmethod

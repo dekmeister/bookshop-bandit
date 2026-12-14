@@ -209,3 +209,37 @@ def test_eval_dataset_zero_false_auto_accepts(app, tmp_path):
         and s["false_auto_accepts"] == 2
         and s["title_accuracy"] == pytest.approx(1 / 3, 0.01)
     )
+
+
+def test_outline_is_kept_in_the_catalogue_and_can_be_corrected(app, root, cli, tmp_path):
+    import cv2
+
+    from bookshop_bandit_core import export, photos
+    from bookshop_bandit_core.vision.pipeline import prep
+    from bookshop_bandit_core.vision.synthetic import make_shelf
+
+    img, _ = make_shelf(seed=1)
+    cv2.imwrite(str(tmp_path / "s.jpg"), img)
+    pid = prep(app, tmp_path / "s.jpg", use_ocr=False)["photo_id"]
+    stored = app.db.scalar("SELECT quad FROM photo_regions WHERE photo_id = ? AND idx = 1", (pid,))
+    assert stored
+
+    with app.write() as db:  # as an instance from before the column existed
+        db.conn.execute("UPDATE photo_regions SET quad = NULL")
+    assert photos.backfill_outlines(app) > 0
+    assert (
+        app.db.scalar("SELECT quad FROM photo_regions WHERE photo_id = ? AND idx = 1", (pid,))
+        == stored
+    )
+
+    code, out = cli("photos", "outline", pid, "1", "--quad", "10,10 60,12 58,200 11,198")
+    assert code == 0 and out["region"]["quad"][0] == [10, 10]
+    (app.root / "data" / "vision" / pid / "manifest.json").unlink()  # the database is enough
+    region = photos.show_photo(app, pid)["regions"][0]
+    assert region["quad"] == [[10, 10], [60, 12], [58, 200], [11, 198]]
+    assert export.export_data(app.db)["tables"]["photo_regions"]
+
+    code, _ = cli("photos", "outline", pid, "1", "--quad", "10,10 58,200 60,12 11,198")
+    assert code == 2  # crossed corners
+    code, _ = cli("photos", "outline", pid, "1", "--quad", "-5,0 60,12 58,200 11,198")
+    assert code == 2  # off the photo

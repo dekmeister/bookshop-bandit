@@ -19,6 +19,7 @@ class CopyRow:
     edition: str
     location: str
     status: str
+    has_isbn: bool = False
 
 
 class LocationsView(ScreenView, Protocol):
@@ -55,6 +56,7 @@ class LocationsPresenter(Presenter):
                 edition=", ".join(str(x) for x in (c["year"], c["format"]) if x),
                 location=c["location"] or "",
                 status=c["status"],
+                has_isbn=c["managed"],
             )
             for c in res["copies"]
         ]

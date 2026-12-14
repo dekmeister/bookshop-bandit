@@ -5,8 +5,9 @@ from __future__ import annotations
 import pytest
 from gui_fakes import FakeView, SyncRunner
 
-from bookshop_bandit_core import catalogue, locations, staging, tags
+from bookshop_bandit_core import catalogue, locations, photos, staging, tags
 from bookshop_bandit_core.app import App
+from bookshop_bandit_core.errors import UsageError
 from bookshop_bandit_core.staging import IngestInput
 from bookshop_bandit_gui import presenters
 from bookshop_bandit_gui.presenters.catalogue import Field, Record, keep_typed
@@ -275,8 +276,11 @@ def test_photo_regions_show_their_state_and_open_their_record(app, gui, photo):
     assert gui.current == "photo" and screen.photo_id == photo["id"]
     screen.on_region(photo["coded"])
     assert gui.current == "catalogue"
-    assert gui.screens["catalogue"].record.entity == "copy"
-    assert gui.screens["catalogue"].record.heading == "Piranesi"
+    records = gui.screens["catalogue"].records
+    assert records["work"].heading == "Piranesi"
+    (shot,) = records["copy"].photos  # the shelf photo it was seen in, at every level
+    assert shot.path == photos.show_photo(app, photo["id"])["path"] and len(shot.quad) == 4
+    assert shot.crop.endswith(f"crops/{photo['coded']:03d}.jpg")
 
 
 def test_split_region_keeps_both_books(app, gui, photo):
@@ -312,32 +316,97 @@ def stocked(app, gui):
     return {w["title"]: w for w in catalogue.search(app, "")}
 
 
+def sections(view):
+    return {s.record.entity: s for s in view.shown["show_sections"][0]}
+
+
 def test_browse_search_and_select(app, gui, stocked):
     cat, view = open_screen(gui, "catalogue")
     kind, query, nodes, selected = view.shown["show_list"]
     assert [n.text for n in nodes] == ["Cloud Atlas", "Piranesi", "The Hobbit"]
-    assert nodes[1].children[0].children[0].text == "Attic/Lounge"
+    assert not nodes[1].children and nodes[1].detail.endswith(" · Attic/Lounge")
     cat.on_search("clarke ")
     _, query, nodes, _ = view.shown["show_list"]
     assert query == "clarke " and [n.text for n in nodes] == ["Piranesi"]
     cat.on_select(nodes[0].id)
-    record = view.shown["show_record"][0]
-    assert record.entity == "work" and record.fields[0].value == "Piranesi"
+    shown = sections(view)  # the whole book at once: no clicking down to the copy
+    assert list(shown) == ["work", "edition", "copy"]
+    assert shown["work"].record.fields[0].value == "Piranesi"
+    assert shown["work"].record.detail == "Susanna Clarke"
+    assert shown["copy"].record.heading == "Attic/Lounge · present"
+    assert not shown["edition"].choices and not shown["copy"].choices  # nothing to switch to
+
+
+def test_several_editions_and_copies_switch_in_place(app, gui, stocked):
+    piranesi = stocked["Piranesi"]
+    edition = piranesi["editions"][0]["id"]
+    with app.write():
+        second = catalogue.add_copy(app, edition, loc(app, "Case 2"))
+        other = catalogue.upsert_candidate(
+            app,
+            catalogue.Candidate(
+                provider="manual", title="Piranesi", authors=[{"name": "Susanna Clarke"}]
+            ),
+        )["edition_id"]
+        catalogue.add_copy(app, other, loc(app, "Lounge"))
+    cat, view = open_screen(gui, "catalogue")
+    cat.on_select(piranesi["work_id"])
+    shown = sections(view)
+    assert len(shown["edition"].choices) == 2
+    cat.on_choose_edition(edition)
+    assert len(sections(view)["copy"].choices) == 2
+    cat.on_choose_copy(second)
+    assert sections(view)["copy"].record.location == loc(app, "Case 2")
+    cat.on_choose_edition(other)
+    shown = sections(view)
+    assert shown["edition"].record.id == other and not shown["copy"].choices
+    gui.tick()
+    assert cat.edition_id == other  # polling keeps the choice
+
+
+def form(record):
+    return {f.name: f.value for f in record.fields}
 
 
 def test_save_sends_only_changed_fields(app, gui, stocked):
     cat, view = open_screen(gui, "catalogue")
-    cat.on_select(stocked["Piranesi"]["work_id"])
-    values = {f.name: f.value for f in cat.record.fields}
-    cat.on_save(values)
+    wid = stocked["Piranesi"]["work_id"]
+    cat.on_select(wid)
+    cat.on_unlock()
+    values = form(cat.records["work"])
+    cat.on_save({wid: values})
     assert view.last[0] == "Nothing to save."
-    catalogue.edit(app, stocked["Piranesi"]["work_id"], {"language": "fre"})  # meanwhile, an agent
-    cat.on_save({**values, "subtitle": "A Novel"})
-    work = catalogue.show(app, stocked["Piranesi"]["work_id"])
+    catalogue.edit(app, wid, {"language": "fre"})  # meanwhile, an agent
+    copy = cat.records["copy"]
+    cat.on_save({wid: {**values, "subtitle": "A Novel"}, copy.id: {**form(copy), "notes": "x"}})
+    work = catalogue.show(app, wid)
     assert work["subtitle"] == "A Novel" and work["language"] == "fre"
-    assert view.last == ("Saved: Subtitle", False)
-    cat.on_save({**{f.name: f.value for f in cat.record.fields}, "title": ""})
+    assert catalogue.show(app, copy.id)["notes"] == "x"
+    assert view.last == ("Saved: Subtitle, Notes", False)
+    cat.on_save({wid: {**form(cat.records["work"]), "title": ""}})
     assert view.last == ("work.title cannot be empty", True)
+
+
+def test_a_book_with_an_isbn_is_locked_until_unlocked(app, gui, stocked):
+    cat, view = open_screen(gui, "catalogue")
+    wid = stocked["Piranesi"]["work_id"]
+    cat.on_select(wid)
+    records = cat.records
+    assert records["work"].managed and records["edition"].managed
+    assert not records["copy"].managed  # where it is and its condition are ours
+    cat.on_save({wid: {**form(records["work"]), "subtitle": "A Novel"}})
+    assert view.last[1] and "--unlock" in view.last[0]
+    view.yes = False
+    cat.on_unlock()
+    assert catalogue.show(app, wid)["managed"]
+    view.yes = True
+    cat.on_unlock()
+    assert "by hand" in view.questions[-1]
+    assert not cat.records["work"].managed and not cat.records["edition"].managed
+    node = next(n for n in view.shown["show_list"][2] if n.id == wid)
+    assert node.has_isbn is False  # the list shows the pencil now
+    edits = [e["data"] for e in app.db.all("SELECT data FROM events WHERE source = 'gui'")]
+    assert len(edits) == 2 and all('"unlocked": true' in d for d in edits)
 
 
 def test_typed_text_survives_a_redraw():
@@ -370,29 +439,29 @@ def test_copy_move_visibility_tags_remove(app, gui, stocked):
     cat, view = open_screen(gui, "catalogue")
     copy_id = stocked["Piranesi"]["editions"][0]["copies"][0]["id"]
     cat.on_open(copy_id)
-    record = view.shown["show_record"][0]
+    record = sections(view)["copy"].record
     assert record.location == loc(app, "Lounge") and record.tag_choices == [
         "owner:alex",
         "owner:sam",
     ]
-    cat.on_move(loc(app, "Case 2"))
-    cat.on_visibility("public")
-    cat.on_tag("owner:alex")
-    record = view.shown["show_record"][0]
+    cat.on_move(copy_id, loc(app, "Case 2"))
+    cat.on_visibility(copy_id, "public")
+    cat.on_tag(copy_id, "owner:alex")
+    record = sections(view)["copy"].record
     assert record.location == loc(app, "Case 2")
     assert record.visibility == "public" and record.tags == ["owner:alex"]
-    cat.on_tag("nonsense")
+    cat.on_tag(copy_id, "nonsense")
     assert view.last[1]
-    cat.on_untag("owner:alex")
-    assert view.shown["show_record"][0].tags == []
-    cat.on_remove()
+    cat.on_untag(copy_id, "owner:alex")
+    assert sections(view)["copy"].record.tags == []
+    cat.on_remove(copy_id)
     assert catalogue.show(app, copy_id)["status"] == "removed"
 
 
 def test_internal_ids_are_never_form_fields(app, gui, stocked):
     cat, _ = open_screen(gui, "catalogue")
     cat.on_select(catalogue.list_entities(app, "publisher")[0]["id"])
-    assert "parent_id" not in {f.name for f in cat.record.fields}
+    assert "parent_id" not in {f.name for f in cat.records["publisher"].fields}
 
 
 def test_merge_authors(app, gui, stocked):
@@ -413,7 +482,7 @@ def test_merge_authors(app, gui, stocked):
     cat.on_merge_authors([ids["S. Clarke"], ids["Susanna Clarke"]])
     names = {a["name"]: a for a in catalogue.list_entities(app, "author")}
     assert "S. Clarke" not in names and names["Susanna Clarke"]["works"] == 2
-    assert cat.record.heading == "Susanna Clarke"
+    assert cat.records["author"].heading == "Susanna Clarke"
 
 
 def test_record_removed_elsewhere_clears_the_form(app, gui, stocked):
@@ -423,7 +492,7 @@ def test_record_removed_elsewhere_clears_the_form(app, gui, stocked):
     cat.on_select(authors["David Mitchell"])
     catalogue.merge_entities(app, "author", authors["Susanna Clarke"], authors["David Mitchell"])
     gui.tick()
-    assert view.shown["show_record"] == (None,) and cat.selected is None
+    assert view.shown["show_sections"] == ([],) and cat.selected is None
 
 
 # -- locations and publish ------------------------------------------------------------------------------
@@ -580,27 +649,71 @@ def test_context_is_the_items_outline_on_its_photo(app, gui, photo):
     assert context.quad == tuple((x, y) for x, y in region["quad"])
 
 
-def test_change_several_records_at_once(app, gui, stocked):
+def test_change_several_books_at_once(app, gui, stocked):
     cat, view = open_screen(gui, "catalogue")
+    works = [w["work_id"] for w in stocked.values()]
     copies = [w["editions"][0]["copies"][0]["id"] for w in stocked.values()]
-    cat.on_select(copies[0], copies)
-    record = view.shown["show_record"][0]
-    assert record.heading == "3 copies selected" and not record.fields
+    cat.on_select(works[0], works)
+    (section,) = view.shown["show_sections"][0]
+    record = section.record
+    assert record.heading == "3 works selected" and not record.fields
     assert record.location is None and record.locations  # they are in different places
-    cat.on_move(loc(app, "Case 2"))
+    assert sorted(record.copy_ids) == sorted(copies)
+    cat.on_move(record.id, loc(app, "Case 2"))
     assert view.last == ("Moved 3 to Attic/Study/Case 2", False)
-    cat.on_visibility("public")
-    assert view.shown["show_record"][0].visibility == "public"
+    cat.on_visibility(record.id, "public")
+    assert view.shown["show_sections"][0][0].record.visibility == "public"
+    assert catalogue.show(app, works[0])["visibility"] == "public"
+    view.yes = False
+    cat.on_remove()  # the Delete key
+    assert "3 copies" in view.questions[-1]
+    view.yes = True
     cat.on_remove()
     assert {catalogue.show(app, c)["status"] for c in copies} == {"removed"}
 
 
-def test_removing_several_is_all_or_nothing(app, gui, stocked):
+def test_removing_several_is_all_or_nothing(app, gui, stocked, monkeypatch):
     cat, view = open_screen(gui, "catalogue")
-    piranesi, hobbit = stocked["Piranesi"], stocked["The Hobbit"]
-    copy_id = piranesi["editions"][0]["copies"][0]["id"]
-    cat.on_select(copy_id, [copy_id, hobbit["work_id"]])  # the work still has editions
-    record = view.shown["show_record"][0]
-    assert record.locations is None and not record.taggable and record.removable
-    cat.on_remove()
-    assert view.last[1] and catalogue.show(app, copy_id)["status"] != "removed"
+    works = [w["work_id"] for w in stocked.values()]
+    cat.on_select(works[0], works)
+    record = view.shown["show_sections"][0][0].record
+    remove = catalogue.remove
+
+    def fails_last(app, copy_id):
+        if copy_id == record.copy_ids[-1]:
+            raise UsageError("cannot")
+        return remove(app, copy_id)
+
+    monkeypatch.setattr(catalogue, "remove", fails_last)
+    cat.on_remove(record.id)
+    assert view.last[1]
+    assert {catalogue.show(app, c)["status"] for c in record.copy_ids[:-1]} == {"present"}
+
+
+def test_queue_shows_match_confidence_and_sorts_by_it(app, gui):
+    ingest(app, title="Qqqq Zzzz", location="Lounge")  # nothing found
+    ingest(app, title="Piranesi", location="Lounge")  # no author read: not certain
+    ingest(app, title="Cloud Atlas", authors=["David Mitchell"], confidence=0.5, location="Lounge")
+    review, view = open_screen(gui, "review")
+    rows = {r.title: r for r in view.shown["show_queue"][0]}
+    assert rows["Qqqq Zzzz"].match is None and rows["Qqqq Zzzz"].confidence == "none"
+    assert rows["Piranesi"].confidence == "unsure"
+    assert rows["Cloud Atlas"].confidence == "sure"
+    oldest = titles(view)
+    review.on_sort("match")
+    assert titles(view) == ["Cloud Atlas", "Piranesi", "Qqqq Zzzz"]
+    assert view.shown["show_order"] == ("match", True)
+    assert view.shown["show_item"][0].heading == "Qqqq Zzzz"  # the same book stays current
+    review.on_sort("match")
+    assert titles(view) == ["Qqqq Zzzz", "Piranesi", "Cloud Atlas"]
+    review.on_sort("match")
+    assert titles(view) == oldest and view.shown["show_order"] == (None, False)
+
+
+def test_candidates_link_their_isbns(app, gui):
+    ingest(app, title="Piranesi", location="Lounge")
+    _review, view = open_screen(gui, "review")
+    row = view.shown["show_candidates"][0][0]
+    link = row.isbns[0]
+    assert link.url == f"https://openlibrary.org/isbn/{link.isbn}"
+    assert link.google_url == f"https://books.google.com/books?vid=ISBN{link.isbn}"

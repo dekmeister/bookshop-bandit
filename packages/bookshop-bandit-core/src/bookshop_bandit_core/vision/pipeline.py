@@ -345,6 +345,7 @@ def prep(
                     "idx": e["index"],
                     "kind": e["kind"],
                     "bbox": e["bbox"],
+                    "quad": e["quad"],
                     "rotation": e["rotation"],
                     "crop_path": str((out_dir / e["crop"]).relative_to(app.root)),
                     "ocr_text": e["ocr_text"],

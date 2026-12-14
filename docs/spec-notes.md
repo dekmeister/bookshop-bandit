@@ -356,3 +356,19 @@ to build it.
   field; clearing a required field, reusing another record's unique value or a
   non-numeric year is a usage error rather than a crash; a location cannot be
   renamed to nothing or to a sibling's name.
+- **Managed by ISBN** (GitHub issue 3, 2026-12-14). A work or edition with an ISBN,
+  its own or its work's (the same test as the barcode icon), is *managed*: `edit`
+  refuses it without `--unlock`, and the GUI greys its fields until *Edit by
+  hand…*. Unlocking sets `manual` on the row. So does any edit by hand, so that an
+  ISBN typed into a book kept by hand does not lock it. A work is unlocked apart
+  from its editions. The GUI button unlocks the book shown, that is its work and
+  that edition. Copies, authors, publishers and series are never managed. Nothing
+  refreshes a managed record from the providers yet. The flag says only whose
+  details they are. A hand-kept work is not filled in when another edition of it
+  is added.
+- **Catalogue shows a whole book** (issue 2). The list is works only. The right side
+  holds the work, one edition and one copy, each with a switch when there are
+  several, and one *Save* for all of them. A copy's shelf photos (issue 1) show in
+  its part, because a photo records the book at one location. Selecting several
+  works moves or removes all their held copies. A work or edition with no copies
+  left is deleted with `remove` in the CLI: the GUI no longer offers it.

@@ -70,10 +70,18 @@ def test_search_show_context_json(cli):
     wid = out["results"][0]["work_id"]
     code, out = cli("show", wid)
     assert out["entity"] == "work" and out["title"] == "The Hobbit"
+    assert out["managed"] is True  # found by its ISBN
     code, out = cli("context")
     assert code == 0 and out["locations"][0]["name"] == "Attic" and out["counts"]["works"] == 1
-    code, out = cli("edit", wid, "first_published_year=1937", "subtitle=There and Back Again")
+    code, out = cli("edit", wid, "subtitle=There and Back Again")
+    assert code == 2 and "--unlock" in out["error"]["message"]
+    code, out = cli(
+        "edit", wid, "--unlock", "first_published_year=1937", "subtitle=There and Back Again"
+    )
     assert code == 0 and out["record"]["subtitle"] == "There and Back Again"
+    assert out["record"]["managed"] is False
+    code, out = cli("edit", wid, "language=eng")  # kept by hand now: no flag needed
+    assert code == 0
 
 
 def test_no_instance_is_not_found(tmp_path, capsys):

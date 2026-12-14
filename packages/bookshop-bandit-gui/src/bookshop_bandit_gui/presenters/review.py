@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from bookshop_bandit_core import locations, photos, staging
 from bookshop_bandit_core.app import App
 from bookshop_bandit_core.errors import NotFound, UsageError
+from bookshop_bandit_core.isbn import book_url, google_books_url, openlibrary_url
 
 from .base import Presenter, ScreenView, action, navigation
 
@@ -33,17 +34,27 @@ HELD = {
 }
 
 
+# How far to trust a match score: click yes, look twice, probably not
+SURE = 0.95
+UNSURE = 0.75
+
+
 @dataclass
 class QueueRow:
     id: str
     title: str
     detail: str
+    match: float | None = None  # the best candidate's score; None: no candidates yet
+    confidence: str = "none"  # sure | unsure | unlikely | none
+    has_isbn: bool = False
 
 
 @dataclass
 class Context:
     path: str  # the whole photo
     quad: tuple[tuple[float, float], ...]  # the item's edges, in photo pixels
+    photo_id: str = ""
+    region: int = 0
 
 
 @dataclass
@@ -61,15 +72,30 @@ class ItemView:
 
 
 @dataclass
+class IsbnLink:
+    isbn: str
+    url: str
+    google_url: str
+    openlibrary_url: str
+
+
+@dataclass
 class CandidateRow:
     number: int
     text: str
+    detail: str = ""
+    match: float | None = None
+    confidence: str = "none"
+    isbns: list[IsbnLink] = field(default_factory=list)
+    any_edition: bool = False  # the ISBNs are of the work's editions, not of one book
 
 
 class ReviewView(ScreenView, Protocol):
     def show_queue(
         self, rows: list[QueueRow], current: str | None, *, selected: list[str] = ()
     ) -> None: ...
+
+    def show_order(self, column: str | None, descending: bool) -> None: ...
 
     def show_item(self, item: ItemView | None) -> None: ...
 
@@ -92,11 +118,48 @@ def _read_title(item: dict[str, Any]) -> str:
     )
 
 
-def _candidate_text(c: dict[str, Any]) -> str:
-    extra = ", ".join(str(x) for x in (c["year"], c["format"], c["isbn13"]) if x)
+def confidence(score: float | None) -> str:
+    if score is None:
+        return "none"
+    return "sure" if score >= SURE else "unsure" if score >= UNSURE else "unlikely"
+
+
+def _best(item: dict[str, Any]) -> float | None:
+    return max((c["score"] or 0.0 for c in item["candidates"]), default=None)
+
+
+def _isbns(c: dict[str, Any]) -> list[str]:
+    return [c["isbn13"]] if c["isbn13"] else c.get("work_isbns", [])
+
+
+def _queue_row(item: dict[str, Any]) -> QueueRow:
+    top = item["candidates"][0] if item["candidates"] else None
+    best = _best(item)
+    return QueueRow(
+        item["id"],
+        _read_title(item),
+        ", ".join(item["flags"]),
+        best,
+        confidence(best),
+        bool(item["input"].get("isbn13") or (top and _isbns(top))),
+    )
+
+
+def _candidate_row(c: dict[str, Any]) -> CandidateRow:
     authors = ", ".join(c["authors"]) or "unknown author"
-    score = f"  {c['score']:.0%}" if c.get("score") is not None else ""
-    return f"{c['title']} — {authors}" + (f" ({extra})" if extra else "") + score
+    provider = c.get("provider")
+    return CandidateRow(
+        c["number"],
+        f"{c['title']} — {authors}",
+        ", ".join(str(x) for x in (c["year"], c["format"]) if x),
+        c.get("score"),
+        confidence(c.get("score")),
+        [
+            IsbnLink(i, book_url(i, provider), google_books_url(i), openlibrary_url(i))
+            for i in _isbns(c)[:3]
+        ],
+        not c["isbn13"],
+    )
 
 
 class ReviewPresenter(Presenter):
@@ -108,6 +171,7 @@ class ReviewPresenter(Presenter):
         self.index = 0
         self.selected: set[str] = set()
         self.chosen: dict[str, str] = {}  # item id -> location chosen for it
+        self.order: tuple[str, bool] | None = None  # (column, descending); None: oldest first
 
     @property
     def current(self) -> dict[str, Any] | None:
@@ -134,7 +198,7 @@ class ReviewPresenter(Presenter):
     # -- drawing -------------------------------------------------------------------------
     def refresh(self) -> None:
         keep = self.current["id"] if self.current else None
-        self.items = staging.list_items(self.app, "open")
+        self.items = self._ordered(staging.list_items(self.app, "open"))
         ids = [i["id"] for i in self.items]
         if keep in ids:
             self.index = ids.index(keep)
@@ -146,12 +210,23 @@ class ReviewPresenter(Presenter):
         self.selected = live
         self._show()
 
+    def _ordered(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        items = sorted(items, key=lambda i: i["number"])
+        if self.order:
+            column, descending = self.order
+            keys = {
+                "match": lambda i: -1.0 if _best(i) is None else _best(i),
+                "book": lambda i: _read_title(i).casefold(),
+            }
+            items.sort(key=keys[column], reverse=descending)
+        return items
+
     def _show(self) -> None:
         item = self.current
         if len(self.selected) <= 1:
             self.selected = {item["id"]} if item else set()
         self.view.show_queue(
-            [QueueRow(i["id"], _read_title(i), ", ".join(i["flags"])) for i in self.items],
+            [_queue_row(i) for i in self.items],
             item["id"] if item else None,
             selected=[i["id"] for i in self.selection],
         )
@@ -189,9 +264,7 @@ class ReviewPresenter(Presenter):
                 context=self._context(photo),
             )
         )
-        self.view.show_candidates(
-            [CandidateRow(c["number"], _candidate_text(c)) for c in item["candidates"]]
-        )
+        self.view.show_candidates([_candidate_row(c) for c in item["candidates"]])
         self.view.show_locations(places, where)
 
     def _context(self, photo: dict[str, Any]) -> Context | None:
@@ -204,7 +277,12 @@ class ReviewPresenter(Presenter):
             return None
         for r in shown["regions"]:
             if r["index"] == photo["region"]:
-                return Context(shown["path"], tuple((x, y) for x, y in r["quad"]))
+                return Context(
+                    shown["path"],
+                    tuple((x, y) for x, y in r["quad"]),
+                    photo["photo_id"],
+                    photo["region"],
+                )
         return None
 
     # -- navigation ------------------------------------------------------------------------
@@ -218,6 +296,35 @@ class ReviewPresenter(Presenter):
                 self._show()
                 return
         self.view.show_message("That item is no longer waiting for review.")
+
+    @navigation
+    def on_sort(self, column: str) -> None:
+        """A header was clicked: one way, the other way, then oldest first again."""
+        first = column == "match"  # the likeliest first; titles from A
+        if not self.order or self.order[0] != column:
+            self.order = (column, first)
+        elif self.order[1] == first:
+            self.order = (column, not first)
+        else:
+            self.order = None
+        keep = self.current["id"] if self.current else None
+        self.items = self._ordered(self.items)
+        if keep:
+            self.index = [i["id"] for i in self.items].index(keep)
+        self.view.show_order(*(self.order or (None, False)))
+        self._show()
+
+    @action("photos outline", "--quad")
+    def on_outline(self, quad: list[tuple[float, float]]) -> None:
+        """A corner of the item's outline on its shelf photo was dragged."""
+        item = self.current
+        where = self._context(item["photo"] or {}) if item and self._one() else None
+        if where is None:
+            return
+        self._run(
+            lambda app: photos.set_outline(app, where.photo_id, where.region, quad),
+            lambda _res: self.view.show_message("Outline saved"),
+        )
 
     @navigation
     def on_skip(self) -> None:

@@ -45,10 +45,25 @@ def test_rename_location_guards(stocked):
 def test_edit_guards(stocked, cli):
     works = {w["title"]: w for w in catalogue.search(stocked, "")}
     wid = works["Piranesi"]["work_id"]
-    assert cli("edit", wid, "title=")[0] == 2
-    code, out = cli("edit", works["Piranesi"]["editions"][0]["id"], "isbn13=9780261102217")
+    assert cli("edit", wid, "--unlock", "title=")[0] == 2
+    edition = works["Piranesi"]["editions"][0]["id"]
+    code, out = cli("edit", edition, "--unlock", "isbn13=9780261102217")
     assert code == 2 and "already" in out["error"]["message"]
     assert catalogue.show(stocked, wid)["title"] == "Piranesi"
+    assert catalogue.show(stocked, wid)["managed"]  # a refused edit unlocks nothing
+    assert cli("edit", wid)[0] == 2  # nothing to change
+
+
+def test_unlock_alone_and_copies_are_never_managed(stocked, cli):
+    work = catalogue.search(stocked, "piranesi")[0]
+    edition, copy = work["editions"][0]["id"], work["editions"][0]["copies"][0]["id"]
+    assert work["managed"] and work["editions"][0]["managed"]
+    code, out = cli("edit", edition, "--unlock")
+    assert code == 0 and out["record"]["managed"] is False
+    assert catalogue.show(stocked, work["work_id"])["managed"]  # the work is still managed
+    event = stocked.db.one("SELECT * FROM events WHERE action = 'edition.edit'")
+    assert event is not None and '"unlocked": true' in event["data"]
+    assert cli("edit", copy, "notes=signed")[0] == 0
 
 
 def test_resolve_names_what_it_needs(stocked):

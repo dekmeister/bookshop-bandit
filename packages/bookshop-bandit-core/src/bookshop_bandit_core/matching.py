@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 from typing import Any
 
+from .isbn import work_isbns
 from .normalise import fold, normalise_title, surname, work_match_key
 from .providers import merge_candidates
 from .providers.base import Candidate
@@ -144,4 +145,6 @@ def candidate_summary(c: Candidate) -> dict[str, Any]:
         "series": c.series,
         "series_index": c.series_index,
         "score": c.score,
+        "provider": c.provider,
+        "work_isbns": work_isbns(c.provider_ids),
     }

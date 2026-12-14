@@ -431,6 +431,7 @@ def _write_regions(app: App, fin: Finalised) -> dict[int, str]:
                     "idx": e["index"],
                     "kind": e["kind"],
                     "bbox": e["bbox"],
+                    "quad": e["quad"],
                     "rotation": e["rotation"],
                     "crop_path": str((fin.out_dir / e["crop"]).relative_to(app.root)),
                     "ocr_text": None,
@@ -629,10 +630,18 @@ def _apply_review(
 # -- training labels ------------------------------------------------------------------------
 def _labels(app: App, photo: Any, filename: str) -> dict[str, Any]:
     manifest = json.loads((app.root / photo["prep_dir"] / "manifest.json").read_text())
+    stored = {  # outlines a person corrected since the run
+        r["idx"]: (json.loads(r["bbox"]), json.loads(r["quad"]))
+        for r in app.db.all(
+            "SELECT idx, bbox, quad FROM photo_regions WHERE photo_id = ? AND quad IS NOT NULL",
+            (photo["id"],),
+        )
+    }
     regions = []
     for e in manifest["regions"]:
         r = e.get("reading") or {}
-        entry = {"kind": e["kind"], "bbox": e["bbox"], "quad": e["quad"]}
+        bbox, quad = stored.get(e["index"], (e["bbox"], e["quad"]))
+        entry = {"kind": e["kind"], "bbox": bbox, "quad": quad}
         if r.get("title"):
             entry["title"] = r["title"]
         regions.append(entry)

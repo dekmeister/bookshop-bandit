@@ -8,9 +8,9 @@
     "ok": {"const": true},
     "results": {"type": "array", "items": {
       "type": "object", "required": ["number", "work_id", "title", "authors", "editions"],
-      "properties": {"editions": {"type": "array", "items": {
+      "properties": {"managed": {"type": "boolean"}, "editions": {"type": "array", "items": {
         "type": "object", "required": ["id", "isbn13", "copies"],
-        "properties": {"copies": {"type": "array", "items": {
+        "properties": {"managed": {"type": "boolean"}, "copies": {"type": "array", "items": {
           "type": "object", "required": ["id", "status", "location"]}}}}}}}}
   }
 }

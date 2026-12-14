@@ -118,7 +118,7 @@ def test_search(stocked):
 
 def test_edit_move_remove_visibility(stocked):
     app, a, *_ = stocked
-    cat.edit(app, a["work_id"], {"title": "Piranesi (novel)"})
+    cat.edit(app, a["work_id"], {"title": "Piranesi (novel)"}, unlock=True)
     assert app.db.scalar("SELECT match_key FROM works WHERE id = ?", (a["work_id"],)).startswith(
         "piranesi novel|"
     )

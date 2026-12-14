@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 _STRIP = re.compile(r"[\s\-‐-―]")
@@ -61,3 +62,26 @@ def looks_like_isbn(raw: str) -> bool:
 
 def clean_code(raw: str) -> str:
     return _clean(raw)
+
+
+def work_isbns(provider_ids: dict[str, str] | str | None) -> list[str]:
+    """ISBNs of *some* editions of a candidate's work, as Open Library's search lists them.
+    They say which work it is, not which edition is on the shelf."""
+    if isinstance(provider_ids, str):
+        provider_ids = json.loads(provider_ids)
+    return [i for i in (provider_ids or {}).get("ol_search_isbns", "").split(",") if i]
+
+
+def openlibrary_url(isbn13: str) -> str:
+    return f"https://openlibrary.org/isbn/{isbn13}"
+
+
+def google_books_url(isbn13: str) -> str:
+    return f"https://books.google.com/books?vid=ISBN{isbn13}"
+
+
+def book_url(isbn13: str, provider: str | None = None) -> str:
+    """The page for an ISBN: Google Books if only Google Books knew the book, else Open Library.
+    ``provider`` is a candidate's, e.g. "openlibrary+googlebooks" (first has priority)."""
+    google = (provider or "").split("+")[0] == "googlebooks"
+    return (google_books_url if google else openlibrary_url)(isbn13)

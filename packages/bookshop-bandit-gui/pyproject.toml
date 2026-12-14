@@ -5,7 +5,7 @@ description = "Local desktop editor for a bookshop-bandit catalogue"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-    "bookshop-bandit-core",
+    "bookshop-bandit-core[vision]",  # cutting a crop again after its outline is moved
     "pyside6-essentials>=6.7",
 ]
 

@@ -15,9 +15,9 @@ log with source `gui`.
 
 | Screen | What it does | Same as |
 | --- | --- | --- |
-| Review | Spine crop, its place on the shelf photo, and ranked candidates | `stage list`, `stage resolve`, `stage reject`, `stage retry` |
+| Review | Spine crop, its place on the shelf photo, and ranked candidates | `stage list`, `stage resolve`, `stage reject`, `stage retry`, `photos outline` |
 | Photos | Shelf photo with numbered regions; click one to open its question or copy | `photos list`, `photos show` |
-| Catalogue | Browse, edit, move, tag and remove; merge authors and publishers | `search`, `show`, `edit`, `move`, `tag`, `untag`, `set-visibility`, `remove`, `authors merge`, `publishers merge` |
+| Catalogue | A book's work, edition and copy at once, with the copy's shelf photos; edit, move, tag and remove; merge authors and publishers | `search`, `show`, `edit [--unlock]`, `move`, `tag`, `untag`, `set-visibility`, `remove`, `authors merge`, `publishers merge` |
 | Locations | Drag copies onto a location; add, rename, alias | `locations …`, `move` |
 | Publish preview | What the next snapshot adds, changes and removes; never pushes | `publish --dry-run --diff` |
 
@@ -32,20 +32,64 @@ log with source `gui`.
 | `s` | Skip: leave it staged and go to the next |
 | `r` or `Delete` | Reject (asks first; `y` confirms) |
 
-Below the crop, Review shows the book's surroundings on the shelf photo, with its
-edges outlined.
+Review shows a photographed book at three levels: the whole shelf photo, small,
+with the book marked (to find where it was taken); the book's surroundings, with
+its edges outlined (to see whether it has moved since); and the book alone (what
+was read). Beside the whole photo is the book's crop, and below them its surroundings. Drag a corner to correct the outline: it is saved in the catalogue
+(`photo_regions.quad`) and the crop is cut again. Preparing the photo again with
+`--force` replaces its regions, and the corrections with them.
+
+## Match colours and ISBNs
+
+The queue's *Match* column is the best candidate's score: green from 95% (likely
+right), amber from 75% (look twice), red below that (probably not), white when
+there are no candidates. The score compares the title and author read from the
+spine with the provider's, so a right book whose author is listed in another
+script or spelling scores low. Click *Match* or *Book* to sort; a third click
+returns to oldest first.
+
+Each candidate's ISBNs link to Open Library, or to Google Books when only Google
+Books knew the book; right-click for either site. A title match names a work, not
+an edition, so it lists ISBNs that *editions include*; adding it stores no ISBN
+on your copy.
+
+In the Review table a barcode marks a book with an ISBN (its own or its work's). In
+the Catalogue and Locations tables it marks a book managed by its ISBN, and a pencil
+one we keep by hand (see below).
+
+## Catalogue
+
+Select a book and the whole of it is shown at once: its work, one edition and one
+copy of that edition. A book with several editions or copies has a list at the top
+of the edition or copy part to switch between them. It starts at the first copy
+still held. Authors and publishers are shown with the work and edition; change
+them under *Authors* and *Publishers*.
+
+A copy that was photographed shows its shelf photos at the same three levels as
+Review. When it was photographed more than once, a list chooses the photo, newest
+first.
+
+**Managed by ISBN.** A work or edition with an ISBN takes its details from the book
+providers. Its fields are greyed out. *Edit by hand…* at the bottom unlocks the
+book's work and the edition shown, after asking. From then on they are kept by
+hand and the list shows them with a pencil. In the CLI, `edit ID --unlock
+field=value` does the same, and without `--unlock` such an edit is refused (exit
+2). A copy (where it is, its condition and notes) is never managed.
+
+Some titles and authors need fonts your system may not have (Japanese, Chinese
+and Korean show as squares without them): on Arch, `noto-fonts-cjk`.
 
 ## Other keys
 
 | Key | Action |
 | --- | --- |
 | `Ctrl+F` | Search the catalogue, from any screen |
-| `Ctrl+S` | Save the changes to the record on the Catalogue screen |
-| `Delete` | On the Catalogue list, remove what is selected (asks first) |
+| `Ctrl+S` | Save the changes to the book or record on the Catalogue screen |
+| `Delete` | On the Catalogue list, mark the copy shown, or the selected books' copies, removed (asks first) |
 | `F5` | Redraw the current screen |
 
 Click a column header on the Catalogue list or the Locations copy table to sort by
-it; click again to reverse.
+it (the Review queue too: see above); click again to reverse.
 
 ## Selecting several
 
@@ -56,9 +100,11 @@ Shift-click and Ctrl+A.
   One with no candidate, no location or a possible duplicate stays in the queue.
   `r` rejects them all. "Goes to" sets the location for every selected book.
   Both ask first.
-- **Catalogue:** change visibility or remove; tag records of one kind; move
-  copies. A change applies to all of them or, if any fails, to none. Ctrl+A
-  selects the rows on show, not those inside closed branches.
+- **Catalogue:** change visibility, tag, move or remove several books. Moving
+  or removing them moves or removes every copy they hold. A change applies to
+  all of them or, if any fails, to none.
+- **Locations:** drag the selected copies onto a location. The location they would
+  go to is highlighted. Hold the drag over a closed location to open it.
 
 ## Alongside agents and the timer
 

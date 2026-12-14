@@ -421,6 +421,25 @@ def register(app: typer.Typer) -> None:
             ),
         )
 
+    @pho.command("outline")
+    def photos_outline(
+        photo_id: str,
+        region: int,
+        quad: str = typer.Option(
+            ...,
+            "--quad",
+            help="Corners as 'x,y x,y x,y x,y' in photo pixels: top-left, top-right, "
+            "bottom-right, bottom-left.",
+        ),
+    ) -> None:
+        """Correct a region's four corners; its crop is cut again."""
+        try:
+            corners = [[float(v) for v in point.split(",")] for point in quad.split()]
+        except ValueError as e:
+            raise UsageError("--quad takes four x,y pairs separated by spaces") from e
+        res = photos.set_outline(get_app(), photo_id, region, corners)
+        emit({"region": res}, f"region {region} outline saved")
+
     @pho.command("show")
     def photos_show(photo_id: str) -> None:
         """Show a photo's numbered regions and what became of each."""

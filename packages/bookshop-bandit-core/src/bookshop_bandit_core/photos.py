@@ -7,7 +7,8 @@ from typing import Any
 
 from . import locations
 from .app import App
-from .errors import NotFound
+from .errors import NotFound, UsageError
+from .ids import uuid7
 
 
 def list_photos(app: App) -> list[dict[str, Any]]:
@@ -28,7 +29,7 @@ def list_photos(app: App) -> list[dict[str, Any]]:
 
 
 def _quads(app: App, photo: Any) -> dict[int, list[list[float]]]:
-    """Exact outlines from the manifest; the database keeps only bounding boxes."""
+    """Exact outlines from the manifest, for regions stored before the database kept them."""
     if not photo["prep_dir"]:
         return {}
     try:
@@ -69,7 +70,11 @@ def show_photo(app: App, photo_id: str) -> dict[str, Any]:
             {
                 "index": r["idx"],
                 "kind": r["kind"],
-                "quad": quads.get(r["idx"]) or [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+                "quad": (
+                    json.loads(r["quad"])
+                    if r["quad"]
+                    else quads.get(r["idx"]) or [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+                ),
                 "crop": str(app.root / r["crop_path"]) if r["crop_path"] else None,
                 "ocr_text": r["ocr_text"],
                 "barcode": r["barcode"],
@@ -88,3 +93,116 @@ def show_photo(app: App, photo_id: str) -> dict[str, Any]:
         "location": locations.path_of(app, p["location_id"]),
         "regions": regions,
     }
+
+
+def of_copy(app: App, copy_id: str) -> list[dict[str, Any]]:
+    """Every shelf photo a copy was seen in, newest first: the whole photo, where the book is
+    on it (``quad``, in photo pixels) and the book's own crop."""
+    rows = app.db.all(
+        "SELECT r.photo_id, r.idx, p.created FROM photo_regions r JOIN photos p ON p.id = r.photo_id"
+        " WHERE r.copy_id = ?"
+        "  OR r.ingest_item_id IN (SELECT id FROM ingest_items WHERE copy_id = ?)"
+        "  OR r.id IN (SELECT source_ref FROM ingest_items WHERE copy_id = ?)"
+        " ORDER BY coalesce(p.taken_at, p.created) DESC, p.id DESC, r.idx",
+        (copy_id, copy_id, copy_id),
+    )
+    out = []
+    for r in rows:
+        shown = show_photo(app, r["photo_id"])
+        region = next(x for x in shown["regions"] if x["index"] == r["idx"])
+        out.append(
+            {
+                "photo_id": shown["id"],
+                "region": region["index"],
+                "path": shown["path"],
+                "taken_at": shown["taken_at"] or r["created"],
+                "location": shown["location"],
+                "quad": region["quad"],
+                "crop": region["crop"],
+            }
+        )
+    return out
+
+
+def backfill_outlines(app: App) -> int:
+    """Copy each region's corners from its prep manifest into the database."""
+    count = 0
+    with app.write() as db:
+        for p in db.all("SELECT id, prep_dir FROM photos WHERE prep_dir IS NOT NULL"):
+            for idx, quad in _quads(app, p).items():
+                count += db.conn.execute(
+                    "UPDATE photo_regions SET quad = ?"
+                    " WHERE photo_id = ? AND idx = ? AND quad IS NULL",
+                    (json.dumps(quad), p["id"], idx),
+                ).rowcount
+        if count:
+            app.log("photo.outlines_backfill", "photo", None, {"regions": count})
+    return count
+
+
+def set_outline(app: App, photo_id: str, region: int, quad: list[list[float]]) -> dict[str, Any]:
+    """Replace a region's four corners (top-left, top-right, bottom-right, bottom-left, in
+    photo pixels) and cut its crop again. The old corners stay in the event log."""
+    shown = show_photo(app, photo_id)
+    old = next((r for r in shown["regions"] if r["index"] == region), None)
+    if old is None:
+        raise NotFound(f"photo {photo_id} has no region {region}")
+    quad = _check_quad(quad, shown["width"], shown["height"])
+    xs, ys = [x for x, _ in quad], [y for _, y in quad]
+    values = {
+        "quad": quad,
+        "bbox": [int(min(xs)), int(min(ys)), round(max(xs) - min(xs)), round(max(ys) - min(ys))],
+    }
+    crop = _recrop(app, photo_id, region, quad)  # the slow part, outside the write lock
+    if crop:
+        values["crop_path"] = crop
+    with app.write() as db:
+        if not db.update("photo_regions", {"photo_id": photo_id, "idx": region}, values):
+            raise NotFound(f"photo {photo_id} has no region {region}")
+        app.log(
+            "photo.outline",
+            "photo",
+            photo_id,
+            {"region": region, "quad": quad, "was": old["quad"]},
+        )
+    return next(r for r in show_photo(app, photo_id)["regions"] if r["index"] == region)
+
+
+def _check_quad(quad: list[list[float]], width: int, height: int) -> list[list[float]]:
+    if len(quad) != 4 or any(len(p) != 2 for p in quad):
+        raise UsageError("an outline is four x,y corners")
+    pts = [(round(float(x), 1), round(float(y), 1)) for x, y in quad]
+    if any(not (0 <= x <= width and 0 <= y <= height) for x, y in pts):
+        raise UsageError(f"the corners must be inside the {width}x{height} photo")
+    for n in range(4):  # clockwise on screen and convex: every turn goes the same way
+        (ax, ay), (bx, by), (cx, cy) = pts[n], pts[(n + 1) % 4], pts[(n + 2) % 4]
+        if (bx - ax) * (cy - by) - (by - ay) * (cx - bx) <= 0:
+            raise UsageError(
+                "the corners must go round top-left, top-right, bottom-right, bottom-left "
+                "without crossing"
+            )
+    return [list(p) for p in pts]
+
+
+def _recrop(app: App, photo_id: str, region: int, quad: list[list[float]]) -> str | None:
+    """A new crop file for the outline, under a new name so that nothing shows the old one."""
+    row = app.db.one(
+        "SELECT p.path, p.prep_dir, r.rotation, r.crop_path FROM photos p"
+        " JOIN photo_regions r ON r.photo_id = p.id WHERE p.id = ? AND r.idx = ?",
+        (photo_id, region),
+    )
+    if not row or not row["crop_path"] or not row["prep_dir"]:
+        return None
+    import cv2  # the vision extras, only needed here
+    import numpy as np
+
+    from .vision.pipeline import _crop, _orient
+
+    image = cv2.imread(str(app.root / row["path"]), cv2.IMREAD_COLOR)
+    if image is None:
+        return None
+    crop = _orient(_crop(image, np.float32(quad)), row["rotation"])
+    name = f"{row['prep_dir']}/crops/{region:03d}-{uuid7()[-8:]}.jpg"
+    (app.root / name).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(app.root / name), crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    return name

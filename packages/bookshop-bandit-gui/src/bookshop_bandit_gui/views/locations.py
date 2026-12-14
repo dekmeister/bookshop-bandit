@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QMimeData, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QMimeData, QPoint, QRectF, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontMetrics, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -23,9 +24,11 @@ from .widgets import (
     Screen,
     SortableItem,
     filling,
+    icon_column,
     keep_scroll,
     make_sortable,
     selected_ids,
+    set_icon,
     walk,
 )
 
@@ -35,9 +38,10 @@ MIME = "application/x-bookshop-bandit-copies"
 class CopyTable(QTreeWidget):
     def __init__(self):
         super().__init__()
-        self.setHeaderLabels(["Title", "Author", "Edition", "Location", "Status"])
+        self.setHeaderLabels(["Title", "Author", "Edition", "Location", "Status", ""])
         self.setRootIsDecorated(False)
         make_sortable(self)
+        icon_column(self, 5, 0)
         self.setAlternatingRowColors(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
@@ -50,6 +54,39 @@ class CopyTable(QTreeWidget):
         data.setData(MIME, "\n".join(i.data(0, ID) for i in items).encode())
         return data
 
+    def startDrag(self, actions) -> None:
+        """Drag a small label naming what moves, not a picture of every row: that covers
+        the tree it is dropped on."""
+        items = self.selectedItems()
+        if not items:
+            return
+        drag = QDrag(self)
+        drag.setMimeData(self.mimeData(items))
+        text = f"“{items[0].text(0)}”" if len(items) == 1 else f"{len(items)} copies"
+        drag.setPixmap(drag_badge(text, self.font(), self.palette()))
+        drag.setHotSpot(QPoint(-12, -12))  # below and right of the pointer, clear of the target
+        drag.exec(Qt.DropAction.MoveAction)
+
+
+def drag_badge(text: str, font: QFont, palette: QPalette) -> QPixmap:
+    font = QFont(font)
+    font.setBold(True)
+    metrics = QFontMetrics(font)
+    text = metrics.elidedText(f"Move {text}", Qt.TextElideMode.ElideMiddle, 320)
+    width, height = metrics.horizontalAdvance(text) + 20, metrics.height() + 10
+    pixmap = QPixmap(width, height)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(palette.color(QPalette.ColorRole.Dark))
+    painter.setBrush(palette.color(QPalette.ColorRole.ToolTipBase))
+    painter.drawRoundedRect(QRectF(0.5, 0.5, width - 1, height - 1), 6, 6)
+    painter.setFont(font)
+    painter.setPen(palette.color(QPalette.ColorRole.ToolTipText))
+    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, text)
+    painter.end()
+    return pixmap
+
 
 class LocationTree(QTreeWidget):
     copies_dropped = Signal(list, str)  # copy ids, location id
@@ -58,28 +95,53 @@ class LocationTree(QTreeWidget):
         super().__init__()
         self.setHeaderHidden(True)
         self.setAcceptDrops(True)
+        self.setAutoExpandDelay(700)  # hold a drag over a closed location to open it
+        self.target: QTreeWidgetItem | None = None  # where a drop would go, highlighted
 
-    def _target(self, event) -> str | None:
+    def _item(self, event) -> QTreeWidgetItem | None:
         item = self.itemAt(event.position().toPoint())
-        return item.data(0, ID) if item else None
+        return item if item is not None and item.data(0, ID) else None
+
+    def _mark(self, item: QTreeWidgetItem | None) -> None:
+        """Highlight where the copies would go, so a drop never lands by surprise."""
+        if item is self.target:
+            return
+        if self.target is not None:
+            self.target.setBackground(0, QBrush())
+            self.target.setFont(0, QFont())
+        self.target = item
+        if item is not None:
+            colour = QColor(self.palette().color(QPalette.ColorRole.Highlight))
+            colour.setAlpha(150)
+            item.setBackground(0, colour)
+            font = QFont(self.font())
+            font.setBold(True)
+            item.setFont(0, font)
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasFormat(MIME):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event) -> None:
-        super().dragMoveEvent(event)  # scrolls near the edges
-        if event.mimeData().hasFormat(MIME) and self._target(event):
+        super().dragMoveEvent(event)  # scrolls near the edges and opens closed locations
+        item = self._item(event) if event.mimeData().hasFormat(MIME) else None
+        self._mark(item)
+        if item is not None:
             event.acceptProposedAction()
         else:
             event.ignore()
 
+    def dragLeaveEvent(self, event) -> None:
+        self._mark(None)
+        super().dragLeaveEvent(event)
+
     def dropEvent(self, event) -> None:
-        target = self._target(event)
-        if target and event.mimeData().hasFormat(MIME):
+        item = self._item(event)
+        self._mark(None)
+        if item is not None and event.mimeData().hasFormat(MIME):
             event.acceptProposedAction()
             ids = bytes(event.mimeData().data(MIME)).decode().split("\n")
-            self.copies_dropped.emit(ids, target)
+            self.copies_dropped.emit(ids, item.data(0, ID))
 
 
 class LocationsScreen(Screen):
@@ -176,7 +238,7 @@ class LocationsScreen(Screen):
             return
         self._shown_place = place
         self._fill_copies(rows, set())
-        for column in range(self.copies.columnCount()):
+        for column in range(1, self.copies.columnCount() - 1):  # title stretches, icon is fixed
             self.copies.resizeColumnToContents(column)
 
     def _fill_copies(self, rows: list[CopyRow], marked: set[str]) -> None:
@@ -187,4 +249,5 @@ class LocationsScreen(Screen):
                     self.copies, [r.title, r.author, r.edition, r.location, r.status]
                 )
                 item.setData(0, ID, r.id)
+                set_icon(item, 5, r.has_isbn)
                 item.setSelected(r.id in marked)

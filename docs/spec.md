@@ -115,11 +115,11 @@ noted. Bibliographic and holdings rows carry `created` and `updated`.
 | Table | Key fields |
 | --- | --- |
 | `instance` (one row) | `id`, `slug`, `display_name`, `created`, `schema_version` |
-| `works` | `title`, `subtitle`, `first_published_year`, `language`, `ol_work_key`, `wikidata_qid`, `series_id`, `series_index`, `match_key`, `visibility` |
+| `works` | `title`, `subtitle`, `first_published_year`, `language`, `ol_work_key`, `wikidata_qid`, `series_id`, `series_index`, `match_key`, `visibility`, `manual` (edited by hand: no longer managed by ISBN) |
 | `authors` | `name`, `sort_name`, `normalised_name`, `ol_author_key`, `wikidata_qid`, `aliases` (JSON), `visibility` |
 | `work_authors` | `work_id`, `author_id`, `role` (author, editor, translator, illustrator), `position` |
 | `publishers` | `name`, `normalised_name`, `parent_id` (imprint → publisher), `aliases`, `wikidata_qid`, `visibility` |
-| `editions` | `work_id`, `isbn13` (unique), `isbn10`, `year`, `format`, `pages`, `language`, `cover_url`, `provider_ids` (JSON), `visibility` |
+| `editions` | `work_id`, `isbn13` (unique), `isbn10`, `year`, `format`, `pages`, `language`, `cover_url`, `provider_ids` (JSON), `visibility`, `manual` |
 | `edition_publishers` | `edition_id`, `publisher_id`, `role` (publisher, imprint) |
 | `series` | `name`, `normalised_name`, `ol_series_key`, `visibility` |
 | `locations` | `parent_id`, `name`, `kind` (site, room, case, shelf), `aliases`, `visibility` |
@@ -129,7 +129,7 @@ noted. Bibliographic and holdings rows carry `created` and `updated`.
 | `ingest_items` | `source`, `source_ref`, `raw` (includes the location), `candidates`, `confidence`, `flags`, `status` (pending, needs_input, accepted, rejected), `resolution`, `copy_id` |
 | `llm_tasks` | `kind`, `status` (queued, claimed, done, failed), `input`, `output`, `provider`, `lease_until`, `attempts`, `error`, `dedupe_key` |
 | `photos` | `sha256` (unique), `path`, `taken_at`, `source`, `width`, `height`, `location_id`, `prep_dir` |
-| `photo_regions` | `photo_id`, `idx` (the region number), `kind` (spine, cover, barcode), `bbox`, `rotation`, `crop_path`, `ocr_text`, `ocr_confidence`, `barcode`, `ingest_item_id`, `copy_id` |
+| `photo_regions` | `photo_id`, `idx` (the region number), `kind` (spine, cover, barcode), `bbox`, `quad` (the four corners, correctable by a person), `rotation`, `crop_path`, `ocr_text`, `ocr_confidence`, `barcode`, `ingest_item_id`, `copy_id` |
 | `feed_receipts` | key (`feed`, `message_id`); `status` (processing, processed, failed, quarantined, unrouted), `sender`, `subject`, `ingest_item_ids`, `task_ids`, `attempts`, `error` (the checks, or the last error), `acked`, `dismissed` |
 | `reports` / `report_items` | `channel`, `sent`, `in_reply_to`, `thread_ref`, `subject`, `body` / `number`, `entity`, `entity_id`, `question` |
 | `field_provenance`, `api_cache`, `events`, `meta` | Per-field source; raw provider responses; the append-only change log (enforced by triggers); key-value metadata |
@@ -652,17 +652,28 @@ quicker by eye. Guide: [gui.md](gui.md).
   against the real CLI.
 
 **Screens:**
-- **Review:** the spine crop, its surroundings on the shelf photo and ranked
-  candidates. Keys: `1`–`5` pick, `e` edit then add, `m` manual entry, `i` ISBN,
+- **Review:** the book at three levels (the whole shelf photo, small, with the book
+  marked; its surroundings; the spine crop) and ranked candidates. Keys: `1`–`5` pick, `e` edit then add, `m` manual entry, `i` ISBN,
   `s` skip (leave staged), `r` reject (asks for confirmation). Several selected
   items can be added as their first candidates, rejected or given a location.
-  `Delete` also rejects. On every screen `Ctrl+F` searches the catalogue and `F5`
+  `Delete` also rejects. The queue shows each item's best match score, coloured
+  green (95% and up), amber (75% and up), red (below) or white (no candidates), and
+  sorts by it or by title. Candidates show their ISBNs as links to Open Library,
+  or to Google Books for a book only it knew (right-click for either). A title
+  match has no edition, so its ISBNs are those of some editions of the work. The
+  corners of the outline on the shelf photo can be dragged. Book tables mark each
+  row with a barcode (it has an ISBN, its own or its work's; in Catalogue and
+  Locations, it is managed by it) or a pencil (kept by hand). On every screen `Ctrl+F` searches the catalogue and `F5`
   redraws; on Catalogue `Ctrl+S` saves and `Delete` removes. Table columns sort by
   clicking their headers.
 - **Photos:** regions overlaid on the photo.
-- **Catalogue:** edit, move, tag, remove, and merge authors and publishers. Move,
-  tag, visibility and remove also apply to several records at once, all or nothing.
-- **Locations:** drag copies between locations.
+- **Catalogue:** a flat list of works. Selecting one shows the whole book: its work,
+  an edition and a copy, each with a switch to the others when there are several,
+  and the copy's shelf photos at the three levels. Edit, move, tag, remove, and
+  merge authors and publishers. A work or edition managed by its ISBN is greyed out
+  until *Edit by hand…* unlocks it. Move, tag, visibility and remove also apply to
+  several books at once, all or nothing; moving or removing them takes their copies.
+- **Locations:** drag copies between locations; the drop target is highlighted.
 - **Publish preview:** never pushes.
 - **Notifications:** reports.
 - **Audit** *(planned, M7)*.
@@ -684,11 +695,11 @@ directory. The actor comes from `$BOOKSHOP_BANDIT_ACTOR`, or else the OS user.
 | Group | Commands |
 | --- | --- |
 | Instance | `init --slug S`, `instance show\|rename\|fork`, `context`, `doctor` |
-| Catalogue | `add --isbn X --location L [--allow-duplicate]`, `search Q`, `show ID`, `edit ID field=value`, `move ID --location L`, `remove ID`, `set-visibility ID public\|private\|default` |
+| Catalogue | `add --isbn X --location L [--allow-duplicate]`, `search Q`, `show ID` (a copy's lists the shelf photos it is in), `edit ID field=value [--unlock]` (a work or edition with an ISBN is managed by it and refused without `--unlock`, which keeps it by hand from then on), `move ID --location L`, `remove ID`, `set-visibility ID public\|private\|default` |
 | Entities | `authors\|publishers list\|edit\|merge`, `series list\|edit` |
 | Tags | `tags group add`, `tags value add`, `tags list`, `tag ID group:value`, `untag ID group:value` |
 | Locations | `locations list\|show\|add\|rename\|alias` |
-| Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one) |
+| Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos outline PHOTO REGION --quad "x,y x,y x,y x,y"` (correct a region's corners; the crop is cut again and the old corners stay in the event log), `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one) |
 | Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID …`, `stage confirm ID…`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
 | LLM tasks | `tasks list\|next\|show\|retry` (`next` and `show` leave out empty region fields unless `--full`), `tasks submit ID --output FILE [--full]`, `tasks run [--provider N] [--kind K] [--limit N]` |
 | Feeds and reports | `feeds list\|process\|test\|release\|dismiss`, `notify test NAME`, `reports preview\|list\|show` |

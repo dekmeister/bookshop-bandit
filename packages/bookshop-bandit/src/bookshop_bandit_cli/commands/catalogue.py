@@ -110,10 +110,19 @@ def register(app: typer.Typer) -> None:
 
     @app.command("edit")
     def edit(
-        entity_id: str, assignments: List[str] = typer.Argument(..., help="field=value")
+        entity_id: str,
+        assignments: Optional[List[str]] = typer.Argument(None, help="field=value"),
+        unlock: bool = typer.Option(
+            False,
+            "--unlock",
+            help="Edit a work or edition managed by its ISBN. It is then kept by hand.",
+        ),
     ) -> None:
-        """Edit fields of a work, edition, copy, author, publisher or series."""
-        res = cat.edit(get_app(), entity_id, _assignments(assignments))
+        """Edit fields of a work, edition, copy, author, publisher or series.
+
+        A work or edition with an ISBN takes its details from the book providers and is
+        refused (exit 2) unless --unlock is given. --unlock alone only unlocks it."""
+        res = cat.edit(get_app(), entity_id, _assignments(assignments or []), unlock=unlock)
         emit({"record": res}, f"updated {res['entity']} {entity_id}")
 
     @app.command("move")

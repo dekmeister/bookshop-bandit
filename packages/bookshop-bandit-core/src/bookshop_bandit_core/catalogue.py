@@ -11,7 +11,7 @@ from . import locations, timeutil
 from .app import App
 from .errors import NotFound, UsageError
 from .ids import uuid7
-from .isbn import isbn13_to_10, normalise_isbn
+from .isbn import isbn13_to_10, normalise_isbn, work_isbns
 from .normalise import (
     fold,
     normalise_person,
@@ -76,6 +76,31 @@ REQUIRED = {  # columns an edit may change but never clear
     "publisher": ("name",),
     "series": ("name",),
 }
+
+
+# -- managed by ISBN ---------------------------------------------------------------------
+def edition_managed(row: Any) -> bool:
+    """An edition with an ISBN (its own or its work's) keeps the providers' details until
+    someone edits it by hand."""
+    return not row["manual"] and bool(row["isbn13"] or work_isbns(row["provider_ids"]))
+
+
+def work_managed(app: App, work_id: str) -> bool:
+    """A work is managed while any of its editions has an ISBN and nobody has edited it."""
+    if app.db.scalar("SELECT manual FROM works WHERE id = ?", (work_id,)):
+        return False
+    return any(
+        e["isbn13"] or work_isbns(e["provider_ids"])
+        for e in app.db.all(
+            "SELECT isbn13, provider_ids FROM editions WHERE work_id = ?", (work_id,)
+        )
+    )
+
+
+def managed(app: App, entity: str, row: dict[str, Any]) -> bool:
+    if entity == "edition":
+        return edition_managed(row)
+    return entity == "work" and work_managed(app, row["id"])
 
 
 # -- lookup --------------------------------------------------------------------------
@@ -332,14 +357,14 @@ def upsert_candidate(app: App, cand: Candidate) -> dict[str, Any]:
         app.log("work.add", "work", work_id, {"title": cand.title, "ol_work_key": cand.ol_work_key})
     else:
         w = app.db.one(
-            "SELECT ol_work_key, first_published_year FROM works WHERE id = ?", (work_id,)
+            "SELECT ol_work_key, first_published_year, manual FROM works WHERE id = ?", (work_id,)
         )
         fill = {}
         if cand.ol_work_key and not w["ol_work_key"]:
             fill["ol_work_key"] = cand.ol_work_key
         if cand.first_published_year and not w["first_published_year"]:
             fill["first_published_year"] = cand.first_published_year
-        if fill:
+        if fill and not w["manual"]:  # what someone typed is not overwritten
             app.db.update("works", {"id": work_id}, {**fill, "updated": now})
             app.log("work.update", "work", work_id, fill)
 
@@ -541,6 +566,8 @@ def work_summary(app: App, work_id: str, *, with_copies: bool = True) -> dict[st
     for e in app.db.all("SELECT * FROM editions WHERE work_id = ? ORDER BY year, id", (work_id,)):
         ed = {k: e[k] for k in ("id", "isbn13", "year", "format", "pages")}
         ed["publishers"] = [p["name"] for p in edition_publishers(app, e["id"])]
+        ed["work_isbns"] = work_isbns(e["provider_ids"])
+        ed["managed"] = edition_managed(e)
         if with_copies:
             ed["copies"] = [
                 {
@@ -564,6 +591,7 @@ def work_summary(app: App, work_id: str, *, with_copies: bool = True) -> dict[st
         "subtitle": w["subtitle"],
         "authors": [a["name"] for a in work_authors(app, work_id)],
         "first_published_year": w["first_published_year"],
+        "managed": not w["manual"] and any(e["isbn13"] or e["work_isbns"] for e in eds),
         "series": series,
         "series_index": w["series_index"],
         "editions": eds,
@@ -647,6 +675,12 @@ def show(app: App, entity_id: str) -> dict[str, Any]:
         out["copies"] = app.db.scalar(
             "SELECT count(*) FROM copies WHERE location_id = ?", (entity_id,)
         )
+    if entity in ("work", "edition"):
+        out["managed"] = managed(app, entity, row)
+    if entity == "copy":
+        from . import photos
+
+        out["photos"] = photos.of_copy(app, entity_id)
     if entity in ("work", "edition", "copy"):
         out["tags"] = tags.tags_for(app, entity, entity_id)
     out["provenance"] = {
@@ -668,11 +702,26 @@ def _decode(row: dict[str, Any]) -> dict[str, Any]:
 
 
 # -- writes --------------------------------------------------------------------------------
-def edit(app: App, entity_id: str, assignments: dict[str, str]) -> dict[str, Any]:
+def edit(
+    app: App, entity_id: str, assignments: dict[str, str], *, unlock: bool = False
+) -> dict[str, Any]:
+    """Change fields by hand. A work or edition managed by its ISBN needs ``unlock``: it is
+    then kept by hand from now on. ``unlock`` with no assignments only unlocks it."""
     entity, row = find_entity(app, entity_id)
     allowed = EDITABLE.get(entity)
     if not allowed:
         raise UsageError(f"{entity} records cannot be edited with `edit`")
+    is_managed = managed(app, entity, row)
+    if is_managed and not unlock and assignments:
+        isbn = row.get("isbn13") if entity == "edition" else None
+        raise UsageError(
+            f"this {entity} is managed by {f'ISBN {isbn}' if isbn else 'its ISBN'}: its details"
+            " come from the book providers. Pass --unlock to edit it by hand; it is then no"
+            " longer managed.",
+            data={"id": entity_id, "entity": entity, "managed": True},
+        )
+    if not assignments and not unlock:
+        raise UsageError("nothing to change: give field=value, or --unlock")
     values: dict[str, Any] = {}
     for field, raw in assignments.items():
         if field not in allowed:
@@ -707,7 +756,10 @@ def edit(app: App, entity_id: str, assignments: dict[str, str]) -> dict[str, Any
     if entity == "series" and "name" in values:
         values["normalised_name"] = normalise_title(values["name"])
     table = ENTITY_TABLES[entity]
+    unlocked = entity in ("work", "edition") and not row["manual"]
     with app.write() as db:
+        if unlocked:  # edited by hand: what was typed now outranks the providers
+            values["manual"] = 1
         if "updated" in row:
             values["updated"] = timeutil.now()
         try:
@@ -720,15 +772,13 @@ def edit(app: App, entity_id: str, assignments: dict[str, str]) -> dict[str, Any
             for r in db.all("SELECT work_id FROM work_authors WHERE author_id = ?", (entity_id,)):
                 refresh_match_key(app, r["work_id"])
         _set_provenance(app, entity, entity_id, {f: "manual" for f in assignments})
-        app.log(
-            f"{entity}.edit",
-            entity,
-            entity_id,
-            {
-                "before": {k: row.get(k) for k in assignments},
-                "after": {k: values[k] for k in assignments},
-            },
-        )
+        change: dict[str, Any] = {
+            "before": {k: row.get(k) for k in assignments},
+            "after": {k: values[k] for k in assignments},
+        }
+        if is_managed:
+            change["unlocked"] = True
+        app.log(f"{entity}.edit", entity, entity_id, change)
     return show(app, entity_id)
 
 
