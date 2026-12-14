@@ -230,6 +230,14 @@ to build it.
   In Claude Code the skill claims every tile (`tasks next --all`, which lists the tasks
   without their inputs) and gives each to a subagent that reads its own task and
   submits it. The orchestrating session never loads a tile image.
+- **Overlap at least a spine long** (2026-12-14). With 400 px (520–640 in practice, as tiles
+  are spread evenly) many 700–900 px spines on real photos were never whole in any tile.
+  A longer overlap at full resolution meant 12 tiles a photo instead of 6. Scaling a 12 MP
+  photo down about 7% for tiling keeps 6; the spines given up as unreadable were blurred
+  anyway.
+- **Reviewers never complete from memory** (2026-12-14). Reviewers filled in authors and
+  cut-off titles from what they knew, and a confident reading is accepted unchecked. Haiku
+  stays the tile reader.
 - **Sonnet reads, Opus reviews** (owner, 2026-12-13). On the trial photo, Sonnet tile
   readers were about 3× faster than Opus but found 92 books against ~115. Most of the
   misses were books cut off at a tile edge, left for the neighbouring tile (despite the

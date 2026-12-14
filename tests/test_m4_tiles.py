@@ -97,6 +97,17 @@ def test_spans_cover_with_overlap(n, size, overlap):
         assert a1 - b0 >= overlap
 
 
+@pytest.mark.parametrize("w,h", [(3000, 4000), (3024, 4032), (4000, 3000), (4032, 3024)])
+def test_default_layout_overlaps_a_spine_in_six_tiles(w, h):
+    tiles, scale = layout(w, h)
+    assert len(tiles) == 6
+    for start, end in (("x0", "x1"), ("y0", "y1")):
+        s = sorted({(getattr(t, start), getattr(t, end)) for t in tiles})
+        assert all(a[1] - b[0] >= 900 for a, b in zip(s, s[1:]))
+    side = round((tiles[0].x1 - tiles[0].x0) * scale) + 2 * PAD
+    assert (-(-side // 28)) ** 2 <= 4784  # reaches the model unscaled
+
+
 def test_layout_scales_large_photos_but_keeps_photo_coordinates():
     tiles, scale = layout(8000, 6000, tile=1760, overlap=400, max_side=4032)
     assert scale == pytest.approx(4032 / 8000)
@@ -344,12 +355,14 @@ def _run_tiles(app, path, truth, *, mutate=None, location=None):
 
 
 def _flaw(outputs):
-    """One tile misses a book another tile saw whole, and a reader skips an area."""
-    for name in ("r0c0", "r0c1"):
-        books = outputs[name]["books"]
-        if books:
-            books.pop()
-            break
+    """Only one tile sees a book that several cover, and a reader skips an area."""
+    seen = {}
+    for name, out in outputs.items():
+        for book in out["books"]:
+            if book.get("title") and not book["clipped"]:
+                seen.setdefault(book["title"], []).append((name, book))
+    for name, book in max(seen.values(), key=len)[1:]:
+        outputs[name]["books"].remove(book)
     outputs["r1c1"]["skipped"] = [
         {"quad": _quad(1900, 1500, 200, 300), "reason": "thin items, could not separate"}
     ]

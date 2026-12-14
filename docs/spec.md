@@ -380,10 +380,12 @@ LLM that both outlines and reads the books. The classical pipeline stays as it i
 (`classical`, the default), and the code is separate (`vision/tiles/`).
 
 1. **Tile:** after normalising, the photo is cut into overlapping tiles (`vision.tiles`:
-   1760 px with 400 px overlap; photos over 4032 px are scaled down for tiling). Each
+   1832 px with 846 px overlap; photos over 3750 px are scaled down for tiling). The
+   overlap is at least the longest spine, about 900 photo px, so a book cut by one tile
+   edge is whole in the next tile. Each
    tile is framed by a white ruler labelled in full-photo pixels, so the reader reports
    coordinates in the photo's frame whatever size the image reaches it at. A tile is
-   sized to reach the model unscaled (1856 px with the ruler, about 4,500 image tokens).
+   sized to reach the model unscaled (1928 px with the ruler, about 4,800 image tokens).
    A 3000×4000 photo makes 6 tiles.
 2. **Read:** one `read_tile` task per tile. The reader returns every book in the tile:
    a 4-corner outline, pose (`upright`, `leaning`, `flat`, `face_out`), the tile edges it

@@ -65,10 +65,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # review: auto (a review_tiles task when anything is flagged), always or never;
         # at most review_patches close-ups of review_patch px.
         "tiles": {
-            "size": 1760,
-            "overlap": 400,
+            "size": 1832,
+            "overlap": 846,
             "ruler": 48,
-            "max_side": 4032,
+            "max_side": 3750,
             "review": "auto",
             "review_patches": 8,
             "review_patch": 1100,

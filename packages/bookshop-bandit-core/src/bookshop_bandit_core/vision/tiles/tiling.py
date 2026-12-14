@@ -14,12 +14,15 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 # Defaults sized for Claude's high-resolution image tier (2576 px long edge, ~4784 visual
-# tokens, where an image costs ceil(w/28) * ceil(h/28)): a 1760 px tile plus a 48 px ruler
-# border is 1856 px square, 67 * 67 = 4489 tokens, so it reaches the model unscaled.
-TILE = 1760
-OVERLAP = 400
+# tokens, where an image costs ceil(w/28) * ceil(h/28)): a 1832 px tile plus a 48 px ruler
+# border is 1928 px square, 69 * 69 = 4761 tokens, so it reaches the model unscaled.
+# The overlap has to be at least the longest spine (about 900 photo px on a phone photo of a
+# bookcase), or some books are cut in every tile. MAX_SIDE scales a 12 MP photo down just
+# enough for that overlap to still fit in 2 x 3 tiles.
+TILE = 1832
+OVERLAP = 846
 PAD = 48
-MAX_SIDE = 4032  # photos larger than this are scaled down for tiling (coordinates are not)
+MAX_SIDE = 3750  # photos larger than this are scaled down for tiling (coordinates are not)
 
 
 @dataclass
