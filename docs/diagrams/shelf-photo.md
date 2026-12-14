@@ -49,7 +49,7 @@ sequenceDiagram
     C-->>S: pipeline tiles, task count
     S->>C: tasks next --kind read_tile --all
     C-->>S: task ids only, no images
-    par one subagent per tile, started together
+    par one subagent per tile (2 photos, 12 subagents at most)
       S->>R: tile-reader.md, task id, output path
       R->>C: tasks show ID
       C-->>R: tile image, bounds, instructions, schema
