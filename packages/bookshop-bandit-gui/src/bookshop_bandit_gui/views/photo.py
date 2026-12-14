@@ -130,8 +130,9 @@ class PhotoCanvas(QGraphicsView):
         ):
             return
         for item in self.items(here):
-            while item.parentItem():  # a number belongs to its outline
-                item = item.parentItem()
+            # A number belongs to its outline. Not parentItem(): where it returns None, on the
+            # photo itself, PySide takes ownership of the item and then deletes it.
+            item = item.topLevelItem()
             if item.data(0) is not None:
                 self._clicked = item.data(0)
                 self._click.start()

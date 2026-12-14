@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 import time
 
@@ -350,6 +351,29 @@ def test_a_poll_keeps_the_highlighted_candidate(app, window):
     locations.add(app, "Office")
     window.shell.tick()
     assert chosen > 0 and row_of(review.candidates) == chosen
+
+
+@pytest.mark.parametrize("button", [Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton])
+def test_click_on_the_bare_photo_keeps_it(app, window, tmp_path, button):
+    import cv2
+    from PySide6.QtWidgets import QGraphicsPixmapItem
+
+    from bookshop_bandit_core.vision.pipeline import prep
+    from bookshop_bandit_core.vision.synthetic import make_shelf
+
+    img, _ = make_shelf(seed=1)
+    cv2.imwrite(str(tmp_path / "s.jpg"), img)
+    prep(app, tmp_path / "s.jpg", location="Lounge", use_ocr=False)
+    canvas = view(window, "photo").canvas
+
+    def photos_shown():
+        return sum(isinstance(i, QGraphicsPixmapItem) for i in canvas.scene().items())
+
+    assert photos_shown() == 1
+    point = canvas.mapFromScene(2, 2)  # the photo's corner, clear of every outline
+    QTest.mouseClick(canvas.viewport(), button, pos=point)
+    gc.collect()
+    assert photos_shown() == 1
 
 
 def test_double_click_on_a_region_zooms_to_fit(app, window, tmp_path):
