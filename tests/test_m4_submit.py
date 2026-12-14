@@ -154,7 +154,7 @@ def test_groups_and_confirm(app):
     assert app.db.scalar("SELECT count(*) FROM copies") == 0  # all or nothing
 
     out = staging.confirm(app, exact)
-    assert out == {"accepted": 2, "left": []}
+    assert out == {"accepted": 2, "linked": 0, "left": []}
     row = app.db.one("SELECT status, resolution FROM ingest_items WHERE id = ?", (exact[0],))
     assert row["status"] == "accepted" and json.loads(row["resolution"])["confirm"] == "group"
     with pytest.raises(UsageError):

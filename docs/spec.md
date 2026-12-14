@@ -100,7 +100,7 @@ rolls back as a whole.
 | SC-18 | Publishing uses publisher and target plugins, with JSON by default. Pushing is opt-in. Without it, a preview is built. | Test | 3 |
 | SC-19 | People never type internal IDs. Reports number their items, and replies by number or in plain words resolve in the core. | Test | 5 |
 | SC-20 | The GUI uses the same core services as the CLI and has no domain logic. Every GUI action has a CLI equivalent. | Parity test | 6 |
-| SC-21 | An audit reconciles photos against expected copies and reports found, missing, misplaced and unknown. | Test | 7 |
+| SC-21 | Every shelf photo is reconciled against the copies held and the books staged. It never adds a book already held or staged without a question, and it reports found, added, moved and not seen. | Test | 4 (linking), 7 (report) |
 | SC-22 | No component opens a network listener. | Inspection | 1 |
 | SC-23 | Every change goes to an append-only event log, with actor and source. | Test | 1 |
 | SC-24 | Released under the MIT licence. | Inspection | 1 |
@@ -134,7 +134,7 @@ noted. Bibliographic and holdings rows carry `created` and `updated`.
 | `feed_receipts` | key (`feed`, `message_id`); `status` (processing, processed, failed, quarantined, unrouted), `sender`, `subject`, `ingest_item_ids`, `task_ids`, `attempts`, `error` (the checks, or the last error), `acked`, `dismissed` |
 | `reports` / `report_items` | `channel`, `sent`, `in_reply_to`, `thread_ref`, `subject`, `body` / `number`, `entity`, `entity_id`, `question` |
 | `field_provenance`, `api_cache`, `events`, `meta` | Per-field source; raw provider responses; the append-only change log (enforced by triggers); key-value metadata |
-| `audits` / `audit_findings` *(planned)* | `location_id`, `started`, `closed` / `outcome` (found, missing, misplaced, unknown), `copy_id`, `region_id`, `resolved` |
+| `reconciliations` *(planned)* | one per photo and location: `photo_id`, `location_id`, the covered span, and counts found, added, moved, not seen. `locations due` reads it. |
 
 **Reason codes (`flags`):** `NO_MATCH`, `MULTIPLE_CANDIDATES`, `LOW_CONFIDENCE`,
 `NO_ISBN`, `NO_LOCATION`, `POSSIBLE_DUPLICATE`, `PARTIAL_SPINE`, `UNREADABLE_REGION`,
@@ -179,8 +179,8 @@ lookup, de-duplication and event logging happen once, whatever the input. `add
 - exactly one provider match
 - a known location (from the session, message or profile)
 - no copy of that ISBN, or of any edition of the same work, already held, and no
-  open staged item for the same ISBN or work (a reshoot or a second copy is
-  always a question)
+  open staged item for the same ISBN or work. A book from a photo is reconciled
+  instead (below): seen again, moved, or a second copy.
 - either a valid ISBN (typed, scanned, or a barcode read from a photo), or an
   unambiguous title read (below)
 
@@ -213,12 +213,43 @@ whole call if any item is not `exact`. An item that turns out to be a second cop
 one accepted in the same call is left staged as `POSSIBLE_DUPLICATE`. Spine matches
 identify the work, so books confirmed this way usually have no edition or ISBN.
 
-**Seen again:** a staged photo item can be settled as a copy already held, showing
-up in another photo (`stage resolve ID --same-copy`, or `--copy COPY_ID` when
-several copies are held). Nothing is added: the item is accepted against that copy,
-the region is linked to it and its `last_seen` is updated. A person decides this; a
-report reply cannot. One photo cannot show a copy twice. Recognising repeats
-without being told is *(planned)*.
+**Reconciliation (seen again, moved, second copy):** every book read from a photo is a
+*sighting*. Before it can become a new copy, it is compared with every held copy and
+every older open staged item of the same book, wherever and whenever they were seen
+(`reconcile.py`). It is the same book when it has the same ISBN or the same work as
+the top candidate, or, without a match, the same title and author surname were read.
+
+| Finding | Outcome |
+| --- | --- |
+| Same book, same place (one location is the other or inside it) | **Reshoot**: linked as another sighting. A held copy's `last_seen` is updated. An open item takes the new one as `linked`: it follows that item, accepted onto its copy or rejected with it. |
+| Same book, somewhere else | **Moved**: linked, and the copy goes where its latest photo shows it (Location areas) |
+| Two of it in one photo, or another ISBN, publisher mark or issue/volume number read | **Second copy?** `POSSIBLE_DUPLICATE`, asked |
+| Several copies or items it could be, none at this place | Asked |
+
+`[reconcile] reshoot` and `moved` are `auto` (link, count it as `linked`) or `ask`
+(hold it as `POSSIBLE_DUPLICATE` in the review group `reshoot` or `moved`, with the
+proposed link). The defaults are `reshoot = "auto"`, `moved = "ask"`. A wrong link
+merges two real copies, and nothing would flag that later. A wrong split leaves a
+duplicate, which is asked about. Moves are asked until a measured run shows they can
+be trusted. `stage confirm` links a whole `moved` group after one yes. Changing the
+policy is a config change: `stage recheck` applies it to the open items from what is
+stored. Every link records its kind, evidence, policy and whether it was automatic,
+and is logged as `ingest.linked`. `stage unlink ID` undoes one: the item is staged
+again as a book of its own, and is never linked to that copy or item again.
+
+By hand, a staged photo item can be settled as a copy already held, showing up in
+another photo (`stage resolve ID --same-copy`, or `--copy COPY_ID` when several
+copies are held). Nothing is added: the item is accepted against that copy, the
+region is linked to it and its `last_seen` is updated. A report reply cannot do it.
+One photo cannot show a copy twice.
+
+*Planned:*
+- A copy's position on its shelf (`shelf_position`), so that a book with no identity
+  (unreadable, no match) between two linked neighbours can be proposed as the copy
+  seen there before. A spine crop feature match on that pair makes it automatic.
+- Not linking a move for a book at the very edge of a photo when its copy was seen at
+  another location in the same session (a neighbouring bookcase in the frame).
+- The reconciliation report (shelf-photo audit) below.
 
 **Network down:** the item stays `pending` (not a question for a person). `stage
 retry` and `run` try it again.
@@ -625,7 +656,7 @@ Skills are generic procedures. Everything specific to a household comes from dat
   holds the reason codes, schemas, capture guidance and question phrasing.
   `.claude/skills/` only points to them.
 - **Rules for every skill:**
-  - Write to the catalogue only through `stage`, `tasks submit` or (planned) `audit`.
+  - Write to the catalogue only through `stage` and `tasks submit`.
   - When the provider is `interactive`, first drain the queue (`feeds process`, then
     `tasks next` until it is empty).
   - Ask only about flagged items, as one numbered batch, and accept short answers.
@@ -654,17 +685,21 @@ again under the lock, so of two overlapping submits of one task only the first
 applies. The output (also from `stage add`) is compact: counts, review groups and one
 line per question. `--full` adds every item.
 
-**shelf-audit *(planned, M7)*:** a cycle count, one case or room at a time:
-1. `audit start --location L` lists the expected copies.
-2. `vision prep --audit ID`
-3. `audit observe ID --batch FILE`
-4. `audit reconcile ID` gives found (sets `last_seen`), missing, misplaced and unknown
-   (sent to staging).
-5. One confirmation applies the proposed bulk actions.
-6. `audit close ID` records which shelves were covered.
+**Audit is part of the shelf-photo skill *(report planned, M7)*.** There is no separate
+audit skill or command set: each photo is reconciled as it is staged (Reconciliation,
+above), so every reshoot is an audit of what it shows. Per location it covers, the
+skill reports:
+- found (books seen again)
+- added (new)
+- moved in and moved out
+- not seen: an expected copy inside the stretch of shelf the photo covers, between
+  its first and last books seen again, that no sighting matched.
 
-A copy becomes `missing` only after two consecutive misses, or on confirmation.
-`audit due` lists locations not audited in 12 months.
+Not seen is asked ("removed, moved, or hidden?"). A copy becomes `missing` only on an
+answer, or after two reconciliations in a row that don't see it. A photo marked as
+showing the whole case counts every expected copy there, not only those inside the
+span. `locations due` lists locations not reconciled in 12 months. Whole-photo
+registration (matching a photo against earlier ones by image features) is not used.
 
 ## Editor GUI
 
@@ -709,7 +744,8 @@ quicker by eye. Guide: [gui.md](gui.md).
 - **Locations:** drag copies between locations; the drop target is highlighted.
 - **Publish preview:** never pushes.
 - **Notifications:** reports.
-- **Audit** *(planned, M7)*.
+- **Audit** *(planned, M7)*: a photo's reconciliation (found, added, moved, not seen)
+  on the Photos screen.
 
 **Concurrency:** the core's lock serialises writes. Every 3 seconds the GUI polls the
 event log's append position (not the highest event ID) and redraws when something
@@ -733,13 +769,13 @@ directory. The actor comes from `$BOOKSHOP_BANDIT_ACTOR`, or else the OS user.
 | Tags | `tags group add`, `tags value add`, `tags list`, `tag ID group:value`, `untag ID group:value` |
 | Locations | `locations list\|show\|add\|rename\|alias` |
 | Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos outline PHOTO REGION --quad "x,y x,y x,y x,y"` (correct a region's corners; the crop is cut again and the old corners stay in the event log), `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one), `photos area add PHOTO --location L --polygon …`, `photos area remove PHOTO N` |
-| Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID]`, `stage resolve ID … [--same-copy] [--copy ID]`, `stage confirm ID…`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
+| Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID] [--status S]`, `stage resolve ID … [--same-copy] [--copy ID]`, `stage confirm ID…` (the `exact`, `moved` or `reshoot` groups), `stage unlink ID`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
 | LLM tasks | `tasks list\|next\|show\|retry` (`next` and `show` leave out empty region fields unless `--full`), `tasks submit ID --output FILE [--full]`, `tasks run [--provider N] [--kind K] [--limit N]` |
 | Feeds and reports | `feeds list\|process\|test\|release\|dismiss`, `notify test NAME`, `reports preview\|list\|show` |
 | Data | `export json [PATH]`, `import json PATH` |
 | Publish | `publish [--output NAME] [--dry-run] [--diff]` |
 | Batch run | `run`: process feeds, do the mechanical work, run any non-interactive provider, retry lookups, build the publish preview (push only if `publish.auto`), send reports, and write the JSON backup if `backup.export_path` is set |
-| *Planned* | `scan`, `import isbns` (M2); `audit …` (M7); `link`, `unlink`, `transfer`, `peers pull` (M8) |
+| *Planned* | `scan`, `import isbns` (M2); `locations due` (M7); `link`, `unlink`, `transfer`, `peers pull` (M8) |
 
 The skills' commands have JSON shapes fixed in `schema/cli/*.json`, enforced by
 contract tests.
@@ -772,10 +808,10 @@ Each milestone ends in a working, tested slice. Test files are named by mileston
 | M | Scope | State |
 | --- | --- | --- |
 | M1 | Core: schema, migrations, identity, normaliser, locations, providers, catalogue CLI, event log, JSON round trip | Built |
-| M4 | Staging, matching, duplicate rule, task queue and interactive provider, `vision prep`, evaluation set, `shelf-photo` skill; LLM tiles pipeline | Built |
+| M4 | Staging, matching, duplicate rule, task queue and interactive provider, `vision prep`, evaluation set, `shelf-photo` skill; LLM tiles pipeline; linking photo sightings (reshoots, moves, second copies) | Built |
 | M3 | Policy, `PublicSnapshot`, JSON publisher, `local`/`rsync` targets, opt-in push, leak test, `instance fork`, merge fixture | Built |
 | M5 | Feed and notifier ports, JMAP, routing, verification, receipts, quarantine and release, numbered reports with replies, `run` timer | Built |
 | M6 | Desktop editor and the CLI parity test | Built |
 | M8 | `transfer`, `peers pull`, `link`/`unlink`, more publishers, targets and LLM providers | Planned |
-| M7 | Audit commands, reconciliation, `shelf-audit` skill, audit screen | Planned |
+| M7 | Reconciliation report in the shelf-photo skill (found, added, moved, not seen), shelf order and coverage, `locations due`, audit view | Planned |
 | M2 | `scan` sessions, `import isbns`, duplicate check at the scanner | Planned |

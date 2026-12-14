@@ -367,7 +367,23 @@ class ReviewPresenter(Presenter):
     def on_same_copy(self, number: int = 1) -> None:
         """Not another copy: the one already held, seen again on this photo."""
         item = self.current
-        if not item or not self._one() or not self._candidate(number):
+        if not item or not self._one():
+            return
+        link = item.get("link") or {}
+        if link.get("target") == "item":  # seen before as a book still waiting in staging
+
+            def linked(app: App) -> dict[str, Any]:
+                return staging.resolve(app, item["id"], same_copy=True)
+
+            where = link.get("from") or "no location"
+            self._run(
+                linked,
+                lambda res: self.view.show_message(
+                    f"Seen again: {_read_title(item)}, as the book staged at {where}"
+                ),
+            )
+            return
+        if not self._candidate(number):
             return
         copies = staging.seen_again_choices(self.app, item["id"], number)
         n = 0

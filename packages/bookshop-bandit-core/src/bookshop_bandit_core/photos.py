@@ -41,7 +41,7 @@ def _quads(app: App, photo: Any) -> dict[int, list[list[float]]]:
 
 def _region_state(items: list[dict[str, Any]], copy_id: str | None) -> str:
     states = {i["state"] for i in items}
-    if states & {"pending", "needs_input"}:
+    if states & {"pending", "needs_input", "linked"}:  # linked: waits on the item it was seen as
         return "open"
     if copy_id or "accepted" in states:
         return "accepted"

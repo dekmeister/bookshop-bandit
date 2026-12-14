@@ -20,6 +20,10 @@ DB_NAME = "catalogue.sqlite"
 LOCK_NAME = "bookshop-bandit.lock"
 
 
+# first line of a migration that rebuilds a table other tables refer to by foreign key
+REBUILD_MARK = "-- rebuild"
+
+
 def migrations() -> list[tuple[int, str, str]]:
     out = []
     for entry in resources.files("bookshop_bandit_core.migrations").iterdir():
@@ -146,12 +150,24 @@ class Database:
         for version, _name, sql in migrations():
             if version <= current or (target is not None and version > target):
                 continue
-            with self.write() as conn:
-                for stmt in _split_sql(sql):
-                    conn.execute(stmt)
-                conn.execute(f"PRAGMA user_version = {version}")
-                if self.table_exists("instance"):
-                    conn.execute("UPDATE instance SET schema_version = ?", (version,))
+            # A migration that rebuilds a table other tables refer to turns foreign keys off
+            # (SQLite's own procedure: this pragma is ignored inside a transaction) and checks
+            # them before it commits.
+            rebuild = sql.lstrip().startswith(REBUILD_MARK)
+            if rebuild:
+                self.conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                with self.write() as conn:
+                    for stmt in _split_sql(sql):
+                        conn.execute(stmt)
+                    if rebuild and conn.execute("PRAGMA foreign_key_check").fetchall():
+                        raise sqlite3.IntegrityError(f"migration {version} broke foreign keys")
+                    conn.execute(f"PRAGMA user_version = {version}")
+                    if self.table_exists("instance"):
+                        conn.execute("UPDATE instance SET schema_version = ?", (version,))
+            finally:
+                if rebuild:
+                    self.conn.execute("PRAGMA foreign_keys = ON")
             applied.append(version)
         return applied
 

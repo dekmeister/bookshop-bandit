@@ -4,18 +4,19 @@
   "title": "stage add --json output (also tasks submit 'applied')",
   "description": "Compact by default: counts, groups and one line per question. 'items' only with --full.",
   "type": "object",
-  "required": ["ok", "accepted", "staged", "groups", "questions"],
+  "required": ["ok", "accepted", "linked", "staged", "groups", "questions"],
   "properties": {
     "ok": {"const": true},
-    "accepted": {"type": "integer"},
+    "accepted": {"type": "integer", "description": "New copies."},
+    "linked": {"type": "integer", "description": "Books seen again (reshoots, moves), linked to a held copy or staged item without a question."},
     "staged": {"type": "integer"},
     "groups": {"type": "object",
-      "propertyNames": {"enum": ["exact", "choose", "check", "no_match", "unreadable", "pending"]},
+      "propertyNames": {"enum": ["exact", "choose", "check", "no_match", "unreadable", "pending", "reshoot", "moved"]},
       "additionalProperties": {"type": "integer"}},
     "questions": {"type": "array", "items": {
       "type": "object", "required": ["number", "id", "group", "flags", "line"],
       "properties": {"number": {"type": ["integer", "null"]}, "id": {"type": "string"},
-                     "group": {"enum": ["exact", "choose", "check", "no_match", "unreadable", "pending"]},
+                     "group": {"enum": ["exact", "choose", "check", "no_match", "unreadable", "pending", "reshoot", "moved"]},
                      "flags": {"type": "array", "items": {"type": "string"}},
                      "line": {"type": "string"}}}},
     "items": {"type": "array", "items": {"$ref": "_item.json"}}

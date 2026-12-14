@@ -753,3 +753,22 @@ def test_same_copy_in_review(app, gui, photo, tmp_path):
     review.on_same_copy(1)
     assert view.last == ("Seen again: Piranesi, at Attic/Study/Case 2", False)
     assert app.db.scalar("SELECT count(*) FROM copies") == before
+
+
+def test_same_copy_of_a_book_still_staged_in_review(app, gui):
+    from test_m4_areas import PIRANESI, UPPER
+    from test_m4_areas import photo as shot
+
+    app.config.data["ingest"]["auto_accept"] = False
+    batches = [
+        {"photo_id": shot(app, when, where, UPPER), "regions": [{"index": 1, "isbn": PIRANESI}]}
+        for when, where in (("2024-01-01T10:00:00", "Lounge"), ("2024-02-01T10:00:00", "Case 2"))
+    ]
+    first, moved = (staging.add_batch(app, b)["items"][0] for b in batches)
+    assert moved["group"] == "moved"
+    review, view = open_screen(gui, "review")
+    review.on_select(moved["id"])
+    assert view.shown["show_item"][0].can_be_held
+    review.on_same_copy(1)
+    assert view.last[0] == "Seen again: 9781526622426, as the book staged at Attic/Lounge"
+    assert staging.view(app, moved["id"])["link"]["item_id"] == first["id"]

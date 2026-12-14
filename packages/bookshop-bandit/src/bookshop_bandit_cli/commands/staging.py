@@ -59,6 +59,8 @@ def _item_line(r: dict) -> str:
 
 def _summary_text(d: dict) -> str:
     head = f"accepted {d['accepted']}, staged {d['staged']}"
+    if d.get("linked"):
+        head += f", seen again {d['linked']}"
     if d.get("groups"):
         head += " (" + ", ".join(f"{g} {n}" for g, n in d["groups"].items()) + ")"
     lines = [f"{q['number'] or '-'}. [{q['group']}] {q['line']}" for q in d["questions"]]
@@ -117,10 +119,10 @@ def register(app: typer.Typer) -> None:
     @stage.command("list")
     def stage_list(
         status: str = typer.Option(
-            "open", "--status", help="open|all|pending|needs_input|accepted|rejected"
+            "open", "--status", help="open|all|pending|needs_input|accepted|rejected|linked"
         ),
         group: Optional[str] = typer.Option(
-            None, "--group", help="exact|choose|check|no_match|unreadable|pending"
+            None, "--group", help="exact|choose|check|no_match|unreadable|pending|reshoot|moved"
         ),
         photo: Optional[str] = typer.Option(None, "--photo", help="Only items from this photo."),
     ) -> None:
@@ -139,15 +141,23 @@ def register(app: typer.Typer) -> None:
 
     @stage.command("confirm")
     def stage_confirm(item_ids: List[str]) -> None:
-        """Accept several single exact matches (stage list --group exact) after one yes from a
-        person who has seen their titles. Anything else must be resolved one by one."""
+        """Accept several single exact matches (stage list --group exact), or link books seen
+        again (--group reshoot, moved) to what they were seen as, after one yes from a person
+        who has seen their titles. Anything else must be resolved one by one."""
         res = staging.confirm(get_app(), item_ids)
         emit(
             res,
-            lambda d: f"accepted {d['accepted']}"
-            + "".join(f"\nleft staged (already held): {_item_line(r)}" for r in d["left"]),
+            lambda d: f"accepted {d['accepted']}, linked {d['linked']}"
+            + "".join(f"\nleft staged: {_item_line(r)}" for r in d["left"]),
             code=EXIT_STAGED if res["left"] else 0,
         )
+
+    @stage.command("unlink")
+    def stage_unlink(item_id: str) -> None:
+        """Undo a link (automatic or confirmed): the book is not that copy or staged item after
+        all. It is staged again as a book of its own, never linked to that one again."""
+        res = staging.unlink(get_app(), item_id)
+        emit({"item": res}, lambda d: _item_line(res), code=EXIT_STAGED)
 
     @stage.command("recheck")
     def stage_recheck(
@@ -160,9 +170,10 @@ def register(app: typer.Typer) -> None:
         stored candidates (no lookups). Clear matches are accepted, unless --dry-run."""
         res = staging.recheck(get_app(), dry_run=dry_run, photo_id=photo)
         verb = "would accept" if res["dry_run"] else "accepted"
+        link = "would link" if res["dry_run"] else "linked"
         emit(
             res,
-            lambda d: f"checked {d['checked']}, {verb} {d['accepted']}; held: "
+            lambda d: f"checked {d['checked']}, {verb} {d['accepted']}, {link} {d['linked']}; held: "
             + ", ".join(f"{k} {v}" for k, v in d["held"].items())
             + "".join(f"\n  {x['line']}" for x in d["items"]),
         )

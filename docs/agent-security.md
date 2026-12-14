@@ -23,7 +23,7 @@ Interactive sessions: allow only the commands the skills need.
   "permissions": {
     "allow": [
       "Bash(bookshop-bandit context:*)", "Bash(bookshop-bandit tasks:*)", "Bash(bookshop-bandit vision prep:*)",
-      "Bash(bookshop-bandit stage:*)", "Bash(bookshop-bandit audit:*)", "Bash(bookshop-bandit search:*)",
+      "Bash(bookshop-bandit stage:*)", "Bash(bookshop-bandit search:*)",
       "Bash(bookshop-bandit locations list:*)", "Bash(bookshop-bandit feeds process:*)"
     ]
   }

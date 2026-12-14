@@ -147,8 +147,8 @@ def test_a_later_photo_of_the_whole_room_keeps_the_shelf(app, places):
     staging.add_area(app, old, "Top", TOP)
     read(app, old, PIRANESI)
     new = photo(app, "2024-02-01T10:00:00", "Attic", UPPER)
-    (again,) = read(app, new, PIRANESI)
-    staging.resolve(app, again["id"], same_copy=True)
+    (again,) = read(app, new, PIRANESI)  # the same place: a reshoot, linked without a question
+    assert again["status"] == "accepted" and again["link"]["kind"] == "reshoot"
     assert where(app, copy_of(app)) == "Attic/Study/Top"
     assert catalogue.show(app, copy_of(app))["last_seen"] == "2024-02-01T10:00:00"
 

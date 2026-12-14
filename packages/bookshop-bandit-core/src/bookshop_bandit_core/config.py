@@ -23,6 +23,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "title_accept_confidence": 0.9,  # a title-only read below this is never auto-accepted
     },
     "ingest": {"auto_accept": True, "auto_accept_titles": True, "default_location": None},
+    # A book read from a photo that is already held or staged: the same book at the same place
+    # (reshoot) or somewhere else (moved). "auto" links it as another sighting of that copy
+    # and counts it; "ask" holds it for one confirmation (stage confirm). See reconcile.py.
+    "reconcile": {"reshoot": "auto", "moved": "ask"},
     "providers": {
         "order": ["openlibrary", "googlebooks"],
         "timeout": 15.0,

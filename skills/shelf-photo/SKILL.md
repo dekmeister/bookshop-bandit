@@ -147,10 +147,13 @@ Write `regions.json`:
   number or name ("Granta 161: Sister, Brother", "The Paris Review 220"). Mark
   magazines, puzzles, CDs, DVDs, games and stationery `not_a_book`, as well as
   anything else the profile says to skip.
-- **Repeat photos.** A photo may show books already photographed (a reshoot or an
-  overlapping frame). Read every book in it as usual. Never mark a real book
-  `not_a_book` to skip a repeat: the same book staged twice is held as a possible
-  duplicate and asked about.
+- **Repeat photos.** A photo may show books already photographed (a reshoot, an
+  overlapping frame, or books that moved). Read every book in it as usual. Never mark
+  a real book `not_a_book` to skip a repeat. Each book is matched against the copies
+  held and the books waiting in staging. The same book at the same place is linked
+  as seen again, without a question. A book seen elsewhere before is held as a
+  possible move. Two of one book in one photo, or different publisher marks or issue
+  numbers, are asked about as a second copy.
 
 ```sh
 bookshop-bandit stage add --batch regions.json --json
@@ -163,7 +166,9 @@ question, not the full items. For details (candidates, crops), use
 `bookshop-bandit stage list --json`, filtered with `--photo PHOTO_ID` or `--group G`.
 
 Say how many were accepted: clear readings with an author, and ISBN matches, are
-accepted without a question. Then:
+accepted without a question. Say how many were seen again (`linked`): books already
+held or staged from an earlier photo of the same place. These add nothing and ask
+nothing. Then:
 
 - **Up to about 10 questions:** ask them all as one numbered list. Use
   `../_shared/question-phrasing.md`. Example:
@@ -171,8 +176,8 @@ accepted without a question. Then:
   > Added 23 books to Attic/Study/Case 2. Five need a decision:
   > 1. *Piranesi* — 2020 hardback or 2021 paperback?
   > 2. Region 14 — too much glare to read. Skip, or tell me the title?
-  > 3. *The Hobbit* — you already have a copy in the Lounge. Another copy, or
-  >    that one seen again?
+  > 3. *The Hobbit* — last seen in the Lounge. Has it moved here, or is this
+  >    another copy?
 
 - **More than that:** summarise by group first, for example "41 are clear matches,
   12 need a choice between candidates, 6 found nothing, 3 were unreadable". Offer
@@ -181,7 +186,9 @@ accepted without a question. Then:
 
 Groups: `exact` (one match, same title and author as read), `choose` (several
 candidates), `check` (one candidate, something to look at), `no_match`,
-`unreadable`, `pending` (lookup failed, retried later; don't ask).
+`unreadable`, `pending` (lookup failed, retried later; don't ask), `moved` (seen
+before at another place; its line ends "moved from X?") and `reshoot` (seen before at
+this place, when `reconcile.reshoot` is `ask`).
 
 ## 5. Resolve answers
 
@@ -199,9 +206,14 @@ bookshop-bandit stage reject ID --reason "not a book" --json
 ```
 
 For a possible duplicate, `--confirm-duplicate` adds another copy, and
-`--same-copy` adds nothing: the held copy is recorded as seen in this photo, and
-moves if this is its latest location. Use it only when the user says it is the same
-book. With several copies held, the error lists them; repeat with `--copy COPY_ID`.
+`--same-copy` adds nothing: the held copy (or the staged book it was proposed as) is
+recorded as seen in this photo, and moves if this is its latest location. Use it only
+when the user says it is the same book. With several copies held, the error lists
+them; repeat with `--copy COPY_ID`.
+
+If the user says a book linked as seen again is really another copy or another book,
+undo the link: `bookshop-bandit stage unlink ID --json`. The item is staged again on
+its own and is never linked to that one again.
 
 The user can outline shelves on a photo so that the books inside take that location
 (the GUI's *Draw area*, or `photos area add`). Only do it when they ask.
@@ -215,9 +227,13 @@ to:
 bookshop-bandit stage confirm ID ID ID … --json
 ```
 
-It accepts them all or none: it refuses if any item is no longer an open exact
-match. Items in `left` turned out to be a second copy of one just accepted, so ask
-about them as duplicates. These books are recorded without an edition or ISBN
+Moves work the same way: list the `moved` group's lines ("*Piranesi* — moved from
+Attic/Study?"), ask for one yes, and pass the IDs agreed to `stage confirm`. Each is
+linked to the copy it was seen as, which then goes where this photo shows it.
+
+It does them all or none: it refuses if any item is no longer an open exact match or
+an open `moved` or `reshoot` item. Items in `left` turned out to be a second copy of one just accepted, or a move
+whose earlier sighting changed meanwhile, so ask about them one by one. These books are recorded without an edition or ISBN
 unless the user gives one.
 
 Exit `3` with `needs` means something is still missing; ask again. Anything

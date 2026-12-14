@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from . import areas
 from . import catalogue as cat
-from . import locations, providers, tags, timeutil
+from . import locations, providers, reconcile, tags, timeutil
 from .app import App
 from .errors import NotFound, ProviderError, UsageError
 from .ids import uuid7
@@ -72,6 +72,7 @@ class IngestInput(BaseModel):
     region: int | None = None
     after: int | None = None  # a book outside every region: the region it follows
     confirm_duplicate: bool = False
+    not_same: list[str] = Field(default_factory=list)  # copies/items a person said it is not
 
 
 class Assessment(BaseModel):
@@ -82,6 +83,7 @@ class Assessment(BaseModel):
     isbn13: str | None = None
     confidence: float | None = None
     duplicate: dict[str, Any] | None = None
+    link: dict[str, Any] | None = None  # another sighting of a held copy or open item
     near_authors: list[dict[str, Any]] = Field(default_factory=list)
     pending_reason: str | None = None  # network down: retry later, not a human question
 
@@ -281,18 +283,63 @@ def assess(
     a.confidence = lk.confidence
     a.pending_reason = lk.pending_reason
 
-    if a.chosen:
+    if _sighting(item) and not item.confirm_duplicate and not a.pending_reason:
+        _reconcile(app, item, a, item_id)
+    elif a.chosen:
         dup = cat.duplicate_info(app, a.chosen)
         if not dup:
             dup = _staged_same_book(app, a.isbn13, a.chosen, item_id)
         if dup and not item.confirm_duplicate:
             a.duplicate = dup
             a.flags.append("POSSIBLE_DUPLICATE")
+    if a.chosen:
         f, near = _author_flags(app, a.chosen)
         a.flags += f
         a.near_authors = near
     a.flags = [f for f in REASON_CODES if f in set(a.flags)]
     return a
+
+
+def _sighting(item: IngestInput) -> bool:
+    """A book outlined on a photo: it can be another sighting of a copy or item."""
+    return bool(item.photo_id) and item.region is not None
+
+
+def _reconcile(app: App, item: IngestInput, a: Assessment, item_id: str | None) -> None:
+    """Is this sighting a book already held or staged, seen again? (see reconcile.py)"""
+    if not (a.chosen or (item.title and not item.unreadable)):
+        return
+    held = (cat.duplicate_info(app, a.chosen) or {}).get("copies", []) if a.chosen else []
+    link, conflict = reconcile.match(
+        app,
+        item_id=item_id,
+        photo_id=item.photo_id,
+        location_id=a.location_id,
+        isbn13=a.isbn13,
+        chosen=a.chosen,
+        title=item.title,
+        authors=item.authors,
+        publisher_mark=item.publisher_mark,
+        held=held,
+        not_same=item.not_same,
+    )
+    if link:
+        a.link = link
+        if reconcile.policy(app, link["kind"]) == "ask":
+            where = f" at {link['from']}" if link["from"] else ""
+            a.duplicate = {
+                "reason": link["kind"],
+                "message": (
+                    f"looks moved: seen before{where}"
+                    if link["kind"] == "moved"
+                    else f"seen before here{where}"
+                ),
+                "link": link,
+            }
+            a.flags.append("POSSIBLE_DUPLICATE")
+    elif conflict:
+        a.duplicate = conflict
+        a.flags.append("POSSIBLE_DUPLICATE")
 
 
 def _plausible_score(app: App) -> float:
@@ -411,6 +458,7 @@ def _accept(
     if item.photo_id and (moved := areas.place(app, cid)):
         tags.apply_location_defaults(app, cid, moved)
     app.log("ingest.accept", "ingest_item", item_id, {"copy_id": cid, "work_id": res["work_id"]})
+    _settle_followers(app, item_id, cid)
     return cid
 
 
@@ -435,6 +483,9 @@ def ingest(
         raw["raw_code"] = clean_code(item.barcode)
     if base:
         raw["location_id"] = base
+    auto_link = bool(a.link) and reconcile.policy(app, a.link["kind"]) == "auto"
+    if a.link and not auto_link:
+        raw["proposed_link"] = a.link
     with app.write() as db:
         db.insert(
             "ingest_items",
@@ -456,7 +507,9 @@ def ingest(
                 (item_id, item.photo_id, item.region),
             )
         app.log("ingest.stage", "ingest_item", item_id, {"source": item.source, "flags": a.flags})
-        if _auto_accept_allowed(app, item, a):
+        if auto_link:
+            _apply_link(app, item_id, item, a.link, auto=True)
+        elif _auto_accept_allowed(app, item, a):
             _accept(app, item_id, a.chosen, item)
     return view(app, item_id, assessment=a)
 
@@ -471,11 +524,7 @@ def view(
     cands = [Candidate(**c) for c in json.loads(r["candidates"])]
     out: dict[str, Any] = {
         "id": r["id"],
-        "status": (
-            "accepted"
-            if r["status"] == "accepted"
-            else ("rejected" if r["status"] == "rejected" else "staged")
-        ),
+        "status": (r["status"] if r["status"] in ("accepted", "rejected", "linked") else "staged"),
         "state": r["status"],
         "flags": json.loads(r["flags"]),
         "source": r["source"],
@@ -509,6 +558,13 @@ def view(
         out["near_authors"] = assessment.near_authors
     if r["resolution"]:
         out["resolution"] = json.loads(r["resolution"])
+    link = (
+        raw.get("proposed_link")
+        if r["status"] in ("pending", "needs_input")
+        else (out.get("resolution") or {}).get("link")
+    )
+    if link:
+        out["link"] = link
     out["group"] = group_of(out)
     return out
 
@@ -539,10 +595,12 @@ def list_items(app: App, status: str | None = "open") -> list[dict[str, Any]]:
         where, params = "status IN ('pending', 'needs_input')", ()
     elif status == "all":
         where, params = "1", ()
-    elif status in ("pending", "needs_input", "accepted", "rejected"):
+    elif status in ("pending", "needs_input", "accepted", "rejected", "linked"):
         where, params = "status = ?", (status,)
     else:
-        raise UsageError("status must be open, all, pending, needs_input, accepted or rejected")
+        raise UsageError(
+            "status must be open, all, pending, needs_input, accepted, rejected or linked"
+        )
     rows = app.db.all(f"SELECT id FROM ingest_items WHERE {where} ORDER BY created, id", params)
     return [view(app, r["id"], number=n) for n, r in enumerate(rows, 1)]
 
@@ -623,7 +681,7 @@ def resolve(
     nothing is added, and that copy goes where its latest photo shows it.
     """
     row, item, cands = _load(app, item_id)
-    if row["status"] in ("accepted", "rejected"):
+    if row["status"] in ("accepted", "rejected", "linked"):
         raise UsageError(f"item is already {row['status']}")
     if same_copy or copy_id:
         if isbn or location or manual or set_fields or answer or reject or confirm_duplicate:
@@ -791,6 +849,14 @@ def _same_copy(
     """Settle a staged photo item as another sighting of a held copy."""
     if not item.photo_id or item.region is None:
         raise UsageError("only a book outlined on a photo can be a copy seen again")
+    proposed = json.loads(
+        app.db.scalar("SELECT raw FROM ingest_items WHERE id = ?", (item_id,))
+    ).get("proposed_link")
+    if not copy_id and pick is None and proposed and proposed["target"] == "item":
+        with app.write():
+            if not _apply_link(app, item_id, item, proposed, auto=False):
+                raise UsageError("the staged item it was seen with is no longer open")
+        return view(app, item_id)
     with app.write() as db:
         if copy_id:
             if not db.one(
@@ -807,6 +873,15 @@ def _same_copy(
                     "several copies are held; say which with --copy", data={"copies": free}
                 )
             cid = free[0]["copy_id"]
+        _link_to_copy(app, item_id, item, cid, {"same_copy": True, "by": app.actor})
+    return view(app, item_id)
+
+
+def _link_to_copy(
+    app: App, item_id: str, item: IngestInput, cid: str, resolution: dict[str, Any]
+) -> None:
+    """Settle an item as another sighting of a held copy: nothing is added."""
+    with app.write() as db:
         db.update(
             "ingest_items",
             {"id": item_id},
@@ -814,27 +889,179 @@ def _same_copy(
                 "status": "accepted",
                 "copy_id": cid,
                 "resolved": timeutil.now(),
-                "resolution": {"same_copy": True, "by": app.actor},
+                "resolution": resolution,
             },
         )
-        db.conn.execute(
-            "UPDATE photo_regions SET copy_id = ? WHERE photo_id = ? AND idx = ?",
-            (cid, item.photo_id, item.region),
-        )
-        photo = db.one("SELECT taken_at, created FROM photos WHERE id = ?", (item.photo_id,))
-        seen = photo["taken_at"] or photo["created"]
-        db.conn.execute(
-            "UPDATE copies SET last_seen = ? WHERE id = ? AND coalesce(last_seen, '') < ?",
-            (seen, cid, seen),
-        )
-        app.log("ingest.same_copy", "ingest_item", item_id, {"copy_id": cid})
+        if item.photo_id and item.region is not None:
+            db.conn.execute(
+                "UPDATE photo_regions SET copy_id = ? WHERE photo_id = ? AND idx = ?",
+                (cid, item.photo_id, item.region),
+            )
+            photo = db.one("SELECT taken_at, created FROM photos WHERE id = ?", (item.photo_id,))
+            seen = photo["taken_at"] or photo["created"]
+            db.conn.execute(
+                "UPDATE copies SET last_seen = ? WHERE id = ? AND coalesce(last_seen, '') < ?",
+                (seen, cid, seen),
+            )
+        action = "ingest.linked" if "link" in resolution else "ingest.same_copy"
+        app.log(action, "ingest_item", item_id, {"copy_id": cid, **_link_log(resolution)})
         areas.place(app, cid, seen_again=True)
+        _settle_followers(app, item_id, cid)
+
+
+def _link_log(resolution: dict[str, Any]) -> dict[str, Any]:
+    link = resolution.get("link")
+    if not link:
+        return {}
+    return {k: link.get(k) for k in ("kind", "evidence", "policy", "auto", "via") if k in link}
+
+
+def _followers(app: App, item_id: str) -> list[str]:
+    """Items linked to an open item, as other sightings of the same book."""
+    return [
+        r["id"]
+        for r in app.db.all(
+            "SELECT id FROM ingest_items WHERE status = 'linked'"
+            " AND json_extract(resolution, '$.link.item_id') = ? ORDER BY created, id",
+            (item_id,),
+        )
+    ]
+
+
+def _settle_followers(app: App, item_id: str, cid: str) -> None:
+    """An item was accepted (or seen to be a held copy): its linked sightings follow it."""
+    for fid in _followers(app, item_id):
+        row, fitem, _ = _load(app, fid)
+        res = json.loads(row["resolution"])
+        res["link"] = {**res["link"], "copy_id": cid, "via": item_id}
+        _link_to_copy(app, fid, fitem, cid, res)
+
+
+def _root(app: App, item_id: str) -> tuple[str, str] | None:
+    """What a link to a staged item ends at: ("item", id) while that item is open, ("copy",
+    id) once it was accepted, or None if it was rejected."""
+    seen = set()
+    while item_id not in seen:
+        seen.add(item_id)
+        r = app.db.one(
+            "SELECT status, copy_id, resolution FROM ingest_items WHERE id = ?", (item_id,)
+        )
+        if not r:
+            return None
+        if r["status"] in ("pending", "needs_input"):
+            return ("item", item_id)
+        if r["status"] == "accepted" and r["copy_id"]:
+            return ("copy", r["copy_id"])
+        if r["status"] != "linked":
+            return None
+        item_id = json.loads(r["resolution"])["link"]["item_id"]
+    return None
+
+
+def _apply_link(
+    app: App, item_id: str, item: IngestInput, link: dict[str, Any], *, auto: bool
+) -> bool:
+    """Link an item to the copy or open item it was matched with. False if that is gone."""
+    policy = reconcile.policy(app, link["kind"])
+    target = ("copy", link["id"]) if link["target"] == "copy" else _root(app, link["id"])
+    if target is None or target[1] == item_id:
+        return False
+    res_link = {
+        k: link.get(k) for k in ("kind", "evidence", "from", "from_id") if link.get(k) is not None
+    }
+    res_link.update(policy=policy, auto=auto)
+    with app.write() as db:
+        raw = json.loads(db.scalar("SELECT raw FROM ingest_items WHERE id = ?", (item_id,)))
+        if raw.pop("proposed_link", None) is not None:
+            db.update("ingest_items", {"id": item_id}, {"raw": raw})
+        if target[0] == "copy":
+            res_link["copy_id"] = target[1]
+            _link_to_copy(app, item_id, item, target[1], {"link": res_link, "by": app.actor})
+            return True
+        res_link["item_id"] = target[1]
+        db.update(
+            "ingest_items",
+            {"id": item_id},
+            {
+                "status": "linked",
+                "resolved": timeutil.now(),
+                "resolution": {"link": res_link, "by": app.actor},
+            },
+        )
+        app.log(
+            "ingest.linked",
+            "ingest_item",
+            item_id,
+            {"item_id": target[1], **_link_log({"link": res_link})},
+        )
+        for fid in _followers(app, item_id):  # its own sightings follow it to the new one
+            frow = db.one("SELECT resolution FROM ingest_items WHERE id = ?", (fid,))
+            fres = json.loads(frow["resolution"])
+            fres["link"]["item_id"] = target[1]
+            db.update("ingest_items", {"id": fid}, {"resolution": fres})
+    return True
+
+
+def unlink(app: App, item_id: str) -> dict[str, Any]:
+    """Undo a link: the item is not that copy or item after all. It is staged again as a
+    book of its own, and will not be linked to the same one again."""
+    row, item, cands = _load(app, item_id)
+    res = json.loads(row["resolution"]) if row["resolution"] else {}
+    if row["status"] == "linked":
+        other = res["link"]["item_id"]
+        cid = None
+    elif (
+        row["status"] == "accepted" and row["copy_id"] and (res.get("link") or res.get("same_copy"))
+    ):
+        other = cid = row["copy_id"]
+    else:
+        raise UsageError("the item is not linked to another copy or staged item")
+    raw = json.loads(row["raw"])
+    raw["not_same"] = list(dict.fromkeys([*raw.get("not_same", []), other]))
+    raw.pop("proposed_link", None)
+    item.not_same = raw["not_same"]
+    if raw.get("location_id"):
+        item.location = raw["location_id"]
+    with app.write() as db:
+        db.update(
+            "ingest_items",
+            {"id": item_id},
+            {
+                "status": "needs_input",
+                "copy_id": None,
+                "resolved": None,
+                "resolution": None,
+                "raw": raw,
+            },
+        )
+        if cid:
+            if item.photo_id and item.region is not None:
+                db.conn.execute(
+                    "UPDATE photo_regions SET copy_id = NULL WHERE photo_id = ? AND idx = ?"
+                    " AND copy_id = ?",
+                    (item.photo_id, item.region, cid),
+                )
+            seen = areas.sightings(app, cid)  # oldest first
+            if seen:  # back to the latest photo it is still linked to
+                db.update(
+                    "copies",
+                    {"id": cid},
+                    {"last_seen": seen[-1]["taken_at"] or seen[-1]["created"]},
+                )
+            areas.place(app, cid)
+        a = assess(app, item, item_id=item_id, looked=_relook(app, item, cands))
+        if a.link and reconcile.policy(app, a.link["kind"]) == "ask":
+            raw["proposed_link"] = a.link
+        db.update("ingest_items", {"id": item_id}, {"flags": a.flags, "raw": raw})
+        app.log("ingest.unlink", "ingest_item", item_id, {"from": other})
+        if a.link and reconcile.policy(app, a.link["kind"]) == "auto":
+            _apply_link(app, item_id, item, a.link, auto=True)
     return view(app, item_id)
 
 
 def reject_item(app: App, item_id: str, reason: str | None = None) -> dict[str, Any]:
     row, _item, _ = _load(app, item_id)
-    if row["status"] in ("accepted", "rejected"):
+    if row["status"] in ("accepted", "rejected", "linked"):
         raise UsageError(f"item is already {row['status']}")
     with app.write() as db:
         db.update(
@@ -847,6 +1074,22 @@ def reject_item(app: App, item_id: str, reason: str | None = None) -> dict[str, 
             },
         )
         app.log("ingest.reject", "ingest_item", item_id, {"reason": reason})
+        for fid in _followers(app, item_id):  # other sightings of what was rejected
+            db.update(
+                "ingest_items",
+                {"id": fid},
+                {
+                    "status": "rejected",
+                    "resolved": timeutil.now(),
+                    "resolution": {
+                        "rejected": True,
+                        "reason": reason,
+                        "with": item_id,
+                        "by": app.actor,
+                    },
+                },
+            )
+            app.log("ingest.reject", "ingest_item", fid, {"reason": reason, "with": item_id})
     return view(app, item_id)
 
 
@@ -880,7 +1123,7 @@ def recheck(app: App, *, dry_run: bool = False, photo_id: str | None = None) -> 
     An item whose book is also open elsewhere in staging is held as a possible duplicate,
     whichever was staged first: deciding between a reshoot and a second copy needs a person.
     """
-    accepted, held, lines = [], {}, []
+    accepted, held, lines, linked = [], {}, [], 0
     with app.write() as db:
         rows = db.all(
             "SELECT id FROM ingest_items WHERE status = 'needs_input' ORDER BY created, id"
@@ -893,6 +1136,11 @@ def recheck(app: App, *, dry_run: bool = False, photo_id: str | None = None) -> 
             if raw.get("location_id"):
                 item.location = raw["location_id"]
             a = assess(app, item, item_id=r["id"], looked=_relook(app, item, cands))
+            if a.link and reconcile.policy(app, a.link["kind"]) == "auto":
+                linked += 1
+                if not dry_run:
+                    _apply_link(app, r["id"], item, a.link, auto=True)
+                continue
             why = auto_accept_hold(app, item, a)
             if why:
                 held[why] = held.get(why, 0) + 1
@@ -901,8 +1149,13 @@ def recheck(app: App, *, dry_run: bool = False, photo_id: str | None = None) -> 
                 lines.append({"id": r["id"], "line": question_line(view(app, r["id"]))})
             if dry_run:
                 continue
-            if a.flags != json.loads(row["flags"]):
-                db.update("ingest_items", {"id": r["id"]}, {"flags": a.flags})
+            proposed = a.link if a.link else None
+            if a.flags != json.loads(row["flags"]) or proposed != raw.get("proposed_link"):
+                if proposed:
+                    raw["proposed_link"] = proposed
+                else:
+                    raw.pop("proposed_link", None)
+                db.update("ingest_items", {"id": r["id"]}, {"flags": a.flags, "raw": raw})
                 app.log("ingest.recheck", "ingest_item", r["id"], {"flags": a.flags})
         if not dry_run:
             for item_id in accepted:
@@ -910,8 +1163,9 @@ def recheck(app: App, *, dry_run: bool = False, photo_id: str | None = None) -> 
                 _accept(app, item_id, cands[0], item, {"recheck": True})
     return {
         "dry_run": dry_run,
-        "checked": sum(held.values()) + len(accepted),
+        "checked": sum(held.values()) + len(accepted) + linked,
         "accepted": len(accepted),
+        "linked": linked,
         "held": dict(sorted(held.items(), key=lambda kv: -kv[1])),
         "items": lines,
     }
@@ -1157,7 +1411,10 @@ GROUPS = {
     "no_match": "no candidate found",
     "unreadable": "the region could not be read",
     "pending": "lookup failed, will be retried",
+    "reshoot": "seen before at the same place: the same copy?",
+    "moved": "seen before somewhere else: moved here?",
 }
+LINK_GROUPS = ("reshoot", "moved")
 
 
 def _exact(inp: dict[str, Any], cand: dict[str, Any]) -> bool:
@@ -1174,6 +1431,8 @@ def group_of(item: dict[str, Any]) -> str | None:
     flags = set(item["flags"])
     if item["state"] == "pending":
         return "pending"
+    if "POSSIBLE_DUPLICATE" in flags and item.get("link"):
+        return item["link"]["kind"]
     if "UNREADABLE_REGION" in flags:
         return "unreadable"
     if not item["candidates"]:
@@ -1186,26 +1445,41 @@ def group_of(item: dict[str, Any]) -> str | None:
 
 
 def confirm(app: App, item_ids: list[str]) -> dict[str, Any]:
-    """Accept ``exact`` items that a person confirmed together, after seeing their titles.
+    """Accept ``exact`` items that a person confirmed together, after seeing their titles,
+    and link ``reshoot`` and ``moved`` items to the copy or item they were seen as.
 
-    Every item must be open and in the ``exact`` group, or nothing is accepted. One that
-    turns out to duplicate a copy accepted earlier in the same call is left staged, flagged,
-    so that the person is asked about the second copy.
+    Every item must be open and in one of those groups, or nothing is done. One that turns
+    out to duplicate a copy accepted earlier in the same call is left staged, flagged, so
+    that the person is asked about the second copy; so is a sighting whose link no longer
+    holds.
     """
     if not item_ids:
         raise UsageError("give the IDs of the items to confirm")
     item_ids = list(dict.fromkeys(item_ids))
     with app.write() as db:
         views = [view(app, i) for i in item_ids]
-        wrong = [v["id"] for v in views if v["group"] != "exact"]
+        wrong = [v["id"] for v in views if v["group"] not in ("exact", *LINK_GROUPS)]
         if wrong:
             raise UsageError(
-                f"{len(wrong)} item(s) are not open single exact matches; confirm them one by one",
+                f"{len(wrong)} item(s) are not open single exact matches or sightings of a"
+                " book already seen; confirm them one by one",
                 data={"item_ids": wrong},
             )
-        accepted, left = [], []
-        for item_id in item_ids:
+        accepted, left, linked = [], [], []
+        for v in views:
+            item_id = v["id"]
             row, item, cands = _load(app, item_id)
+            if v["group"] in LINK_GROUPS:
+                raw = json.loads(row["raw"])
+                if raw.get("location_id"):
+                    item.location = raw["location_id"]
+                a = assess(app, item, item_id=item_id, looked=_relook(app, item, cands))
+                same = a.link and a.link["id"] == v["link"]["id"]
+                if same and _apply_link(app, item_id, item, a.link, auto=False):
+                    linked.append(item_id)
+                else:
+                    left.append(item_id)
+                continue
             dup = cat.duplicate_info(app, cands[0])
             if dup:
                 flags = [
@@ -1229,6 +1503,7 @@ def confirm(app: App, item_ids: list[str]) -> dict[str, Any]:
             accepted.append(item_id)
     return {
         "accepted": len(accepted),
+        "linked": len(linked),
         "left": [view(app, i) for i in left],
     }
 
@@ -1251,19 +1526,25 @@ def question_line(r: dict[str, Any]) -> str:
             line += f" {c['year']}"
         if len(r["candidates"]) > 1:
             line += f" (+{len(r['candidates']) - 1} more)"
+    link = r.get("link")
+    if link and r.get("state") in ("pending", "needs_input"):
+        where = link.get("from") or "?"
+        line += f" [moved from {where}?]" if link["kind"] == "moved" else f" [seen at {where}]"
     return line
 
 
 def summarise(results: list[dict[str, Any]]) -> dict[str, Any]:
     """Counts, groups and one short line per question. Full items are under ``items``;
     the CLI leaves them out unless asked (``--full``), as they run to hundreds of KB."""
-    accepted = [r for r in results if r["status"] == "accepted"]
+    linked = [r for r in results if r.get("link") and r["status"] in ("accepted", "linked")]
+    accepted = [r for r in results if r["status"] == "accepted" and not r.get("link")]
     staged = [r for r in results if r["status"] == "staged"]
     groups: dict[str, int] = {}
     for r in staged:
         groups[r["group"]] = groups.get(r["group"], 0) + 1
     return {
         "accepted": len(accepted),
+        "linked": len(linked),
         "staged": len(staged),
         "groups": groups,
         "questions": [

@@ -189,7 +189,7 @@ Decided 2026-12-13, after the first full run (11 photos, 740 items, none accepte
     candidates, without lookups, so the change can be tried with `--dry-run` and
     later applied to items staged under the old rule.
   - Not applied to the live instance's 740 items until reshoots can be told from
-    second copies. **question:** the design for that awaits the owner.
+    second copies. Decided 2026-12-14: see "Reconciling sightings" below.
 - **Smaller fixes from the run.** An unreadable book outside every region can be
   reported (`missed` with `unreadable`), and `after` is kept on the item; before,
   it was dropped. `photos locate` sets a photo's location for all its open items
@@ -257,6 +257,61 @@ to build it.
 - **Training:** `vision labels` exports merged regions in the eval format, marked
   `reviewed: false`. Once corrected they are the labelled set SC-14 has been waiting for,
   and data for a learned segmenter.
+
+### Reconciling sightings (decided 2026-12-14)
+
+The first full run (11 photos, 740 staged) had four reshoot pairs 7.5 hours apart, books that
+moved between bookcases, and one real second copy (*Speedboat*, NYRB and W&N). A first design
+compared photos with photos: register a new photo against earlier ones by homography and match
+books inside the overlap. It was dropped. Duplication is about copies, not photos. A moved
+book, a new angle, a close-up against a wide shot (48 inliers on the red pair) or a changed
+shelf all break the overlap. Mapping regions through the homography was unreliable on the
+black pair (3 agree, 2 disagree, 3 missed out of 8).
+
+Decisions by the owner:
+- **Compare each sighting with the catalogue**, by the book's identity, at any place and age:
+  held copies and older open items. Photos are only evidence.
+- **Same work at the same place is the same copy**, linked without a question and counted.
+- **Moves** were left to a recommendation that can be switched later. Recommended and built:
+  `reconcile.moved = "ask"`, confirmed for a whole photo with one yes (`stage confirm`).
+  - A wrong move silently merges two copies.
+  - Moves are rarer than reshoots, so this costs about one question per photo.
+  - The cases that would give false moves are not measured yet: neighbouring bookcases at a
+    photo's edge, and two copies of one edition.
+
+  Switching is a config change: every link stores its evidence and the policy in force, and
+  `stage recheck` re-applies the policy to open items. Flip `moved` to `auto` once runs show
+  no wrong moves among the confirmed ones.
+- **Audit folds in.** No `shelf-audit` skill and no `audit` commands. A reshoot is an audit of
+  what it shows, so the shelf-photo skill will report found, added, moved and not seen. The
+  report is planned (M7).
+- **No whole-photo registration.** It isn't core: locations and areas say where a photo is,
+  and shelf order will give coverage. Spine-crop matching stays planned, only for the few
+  uncertain pairs (a gap between linked neighbours, a tie). A match is evidence of the same
+  copy. No match is not evidence of a different one, because lighting and angle defeat it.
+
+How it was built:
+- **Second-copy evidence:** both in one photo, another ISBN, publisher marks that differ
+  (neither contains the other), or different numbers in the titles read (Granta 161 and
+  Granta 191 can share one Open Library work).
+- **Identity without a provider match:** the same title and author surname read, so that two
+  sightings of a book no provider knows are asked about once.
+- **A sighting of an open item becomes `linked`** (migration 0009 adds the status). It is
+  settled and is not a question. It follows the item: accepted onto its copy, or rejected with
+  it. Links go only to *older* items, so the first sighting is the one asked about, and a
+  chain ends at it.
+- **The migration rebuilds `ingest_items`**, which `photo_regions` refers to. SQLite counts the
+  rows dropped with the old table as foreign key violations even when deferred, so such a
+  migration starts with `-- rebuild`. `db.migrate` then runs it with foreign keys off (outside
+  a transaction, as SQLite requires) and runs `foreign_key_check` before committing.
+- **`stage unlink`** stages the item again on its own, and records the copy or item in
+  `not_same` so that it is never linked to that one again. Unlinking from a held copy unlinks
+  the photo's region, puts `last_seen` back to the latest photo still linked to it, and
+  places the copy again.
+- **Not built yet:** shelf order and coverage, spine-crop matching, the edge-of-photo rule,
+  timeline contradictions (seen at A, then B, then A again), and the report.
+- **Not measured yet.** The pre-reset copy of the 11-photo run is no longer on disk, so the
+  replay evaluation needs a fresh read of the photos.
 
 ## M3: publish
 
