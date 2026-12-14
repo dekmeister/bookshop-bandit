@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -10,6 +11,7 @@ import pytest
 from PIL import Image
 
 from bookshop_bandit_core import locations, staging, tasks
+from bookshop_bandit_core.errors import UsageError
 from bookshop_bandit_core.vision.classical import ClassicalSegmenter
 from bookshop_bandit_core.vision.evaluate import evaluate_dataset, evaluate_image, score
 from bookshop_bandit_core.vision.pipeline import analyse, prep
@@ -243,3 +245,24 @@ def test_outline_is_kept_in_the_catalogue_and_can_be_corrected(app, root, cli, t
     assert code == 2  # crossed corners
     code, _ = cli("photos", "outline", pid, "1", "--quad", "-5,0 60,12 58,200 11,198")
     assert code == 2  # off the photo
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_prep_restores_a_lost_photo_file(app, shelf_photo, force):
+    path, _ = shelf_photo
+    first = prep(app, path, use_ocr=False)
+    stored = app.root / app.db.one("SELECT path FROM photos")["path"]
+    stored.unlink()
+    res = prep(app, path, use_ocr=False, force=force)
+    assert stored.exists() and res["photo_id"] == first["photo_id"]
+    assert res["counts"] == first["counts"]
+
+
+def test_forced_prep_keeps_old_outputs_when_the_photo_cannot_be_read(app, shelf_photo):
+    path, _ = shelf_photo
+    res = prep(app, path, use_ocr=False)
+    (app.root / app.db.one("SELECT path FROM photos")["path"]).write_bytes(b"not a jpeg")
+    before = sorted(Path(res["dir"]).rglob("*"))
+    with pytest.raises(UsageError):
+        prep(app, path, use_ocr=False, force=True)
+    assert sorted(Path(res["dir"]).rglob("*")) == before

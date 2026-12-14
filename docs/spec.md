@@ -275,7 +275,8 @@ LLM does the reading.
    - apply the EXIF orientation and record `taken_at`
    - strip other metadata
    - hash (SHA-256), which de-duplicates photos
-   - store under `data/photos/`
+   - store under `data/photos/`; adding a known photo again restores its stored file if it
+     has gone missing
    - HEIC needs `pillow-heif` (optional).
 2. **Segment from book edges, not shelf boards:**
    - Long straight segments (LSD) on a coarse grid form upright and flat-stack

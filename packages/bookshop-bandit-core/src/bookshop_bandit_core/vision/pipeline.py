@@ -51,14 +51,15 @@ def _taken_at(img: Image.Image) -> str | None:
 def normalise_photo(
     app: App, src: Path, *, source: str = "cli", location_id: str | None = None
 ) -> tuple[dict[str, Any], bool]:
-    """Store the photo (orientation applied, metadata stripped). Returns (row, is_new)."""
+    """Store the photo (orientation applied, metadata stripped). Returns (row, is_new).
+    A known photo whose stored file is missing is stored again."""
     src = Path(src)
     if src.suffix.lower() not in ALLOWED_SUFFIXES:
         raise UsageError(f"unsupported photo type {src.suffix}; use JPEG, PNG or HEIC")
     data = src.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     existing = app.db.one("SELECT * FROM photos WHERE sha256 = ?", (sha,))
-    if existing:
+    if existing and (app.root / existing["path"]).exists():
         return dict(existing), False
     if src.suffix.lower() in (".heic", ".heif"):
         try:
@@ -70,11 +71,20 @@ def normalise_photo(
     with Image.open(src) as im:
         taken = _taken_at(im)
         im = ImageOps.exif_transpose(im).convert("RGB")
-        dest_dir = app.data_dir / "photos" / sha[:2]
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / f"{sha}.jpg"
-        im.save(dest, "JPEG", quality=95)  # no exif passed: metadata stripped
+        dest = (
+            app.root / existing["path"]
+            if existing
+            else app.data_dir / "photos" / sha[:2] / f"{sha}.jpg"
+        )
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".tmp")
+        im.save(tmp, "JPEG", quality=95)  # no exif passed: metadata stripped
+        tmp.replace(dest)  # never leave a half-written photo that would pass for the real one
         w, h = im.size
+    if existing:
+        with app.write():
+            app.log("photo.restore", "photo", existing["id"], {"sha256": sha, "source": source})
+        return dict(existing), False
     row = {
         "id": uuid7(),
         "sha256": sha,
@@ -285,13 +295,14 @@ def prep(
         with app.write() as db:
             db.update("photos", {"id": row["id"]}, {"location_id": loc_id})
         row["location_id"] = loc_id
+    # read the photo before deleting anything, so a failure keeps the old outputs
+    image = cv2.imread(str(app.root / row["path"]), cv2.IMREAD_COLOR)
+    if image is None:
+        raise UsageError(f"could not decode {row['path']}")
+    regions = analyse(app, image, use_ocr=use_ocr)
     if out_dir.exists():
         shutil.rmtree(out_dir)
     (out_dir / "crops").mkdir(parents=True)
-    image = cv2.imread(str(app.root / row["path"]), cv2.IMREAD_COLOR)
-    if image is None:
-        raise UsageError(f"could not decode {photo}")
-    regions = analyse(app, image, use_ocr=use_ocr)
 
     entries = []
     for n, r in enumerate(regions, 1):

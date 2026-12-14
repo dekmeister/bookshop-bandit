@@ -86,12 +86,17 @@ def prep(
         meta = json.loads(meta_path.read_text())
         reused = True
     else:
-        if tiles_dir.exists():
-            shutil.rmtree(tiles_dir)
-        tiles_dir.mkdir(parents=True)
         s = _settings(app)
-        with Image.open(app.root / row["path"]) as im:
-            im = im.convert("RGB")
+        # read the photo before deleting anything, so a failure keeps the old tiles
+        try:
+            with Image.open(app.root / row["path"]) as stored:
+                im = stored.convert("RGB")
+        except OSError as e:
+            raise UsageError(f"could not decode {row['path']}") from e
+        with im:
+            if tiles_dir.exists():
+                shutil.rmtree(tiles_dir)
+            tiles_dir.mkdir(parents=True)
             tiles, scale = layout(
                 im.width, im.height, tile=s["tile"], overlap=s["overlap"], max_side=s["max_side"]
             )

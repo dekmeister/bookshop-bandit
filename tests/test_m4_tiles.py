@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 
 from bookshop_bandit_core import locations, photos, schemas, tasks
-from bookshop_bandit_core.errors import ValidationError
+from bookshop_bandit_core.errors import UsageError, ValidationError
 from bookshop_bandit_core.vision.pipeline import prep
 from bookshop_bandit_core.vision.synthetic import make_shelf
 from bookshop_bandit_core.vision.tiles import merge as tmerge
@@ -483,3 +483,23 @@ def test_patches_group_nearby_spots_and_cap():
     )
     for p in patches:
         assert 0 <= p["x0"] < p["x1"] <= 3000 and 0 <= p["y0"] < p["y1"] <= 4000
+
+
+def test_tiles_prep_restores_a_lost_photo_file(app, shelf):
+    path, _ = shelf
+    first = prep(app, path, pipeline="tiles")
+    stored = app.root / app.db.one("SELECT path FROM photos")["path"]
+    stored.unlink()
+    res = prep(app, path, pipeline="tiles", force=True)
+    assert stored.exists() and res["photo_id"] == first["photo_id"]
+    assert len(res["tiles"]) == len(first["tiles"])
+
+
+def test_forced_tiles_prep_keeps_old_tiles_when_the_photo_cannot_be_read(app, shelf):
+    path, _ = shelf
+    res = prep(app, path, pipeline="tiles")
+    (app.root / app.db.one("SELECT path FROM photos")["path"]).write_bytes(b"not a jpeg")
+    before = sorted(Path(res["dir"]).rglob("*"))
+    with pytest.raises(UsageError):
+        prep(app, path, pipeline="tiles", force=True)
+    assert sorted(Path(res["dir"]).rglob("*")) == before
