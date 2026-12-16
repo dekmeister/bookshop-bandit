@@ -199,6 +199,7 @@ provider = "openrouter"                     # always
 
 [llm.providers.openrouter.models]
 read_tile = "qwen/qwen3.8-flash"            # any vision model; other kinds use .model
+redact_photo = "anthropic/claude-sonnet-5.5" # the privacy screen (the default)
 ```
 
 Any other OpenAI-compatible endpoint is another table:

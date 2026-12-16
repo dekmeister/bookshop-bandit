@@ -14,6 +14,8 @@ from .errors import NotFound, UsageError, ValidationError
 from .ids import uuid7
 
 KINDS = (
+    "redact_photo",
+    "redact_refine",
     "read_regions",
     "read_tile",
     "review_tiles",
@@ -25,6 +27,8 @@ KINDS = (
 # (read_tile's needs OpenCV, which the core does not import otherwise).
 APPLIER_MODULES = {
     "parse_correction": "bookshop_bandit_core.reports",
+    "redact_photo": "bookshop_bandit_core.vision.redact",
+    "redact_refine": "bookshop_bandit_core.vision.redact",
     "read_tile": "bookshop_bandit_core.vision.tiles.pipeline",
     "review_tiles": "bookshop_bandit_core.vision.tiles.pipeline",
 }

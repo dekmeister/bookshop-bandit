@@ -377,6 +377,11 @@ def register(app: typer.Typer) -> None:
         )
 
         def text(d):
+            if d.get("pipeline") == "redact":
+                return (
+                    f"waiting for its privacy screen: task {d['redact_task']}\n"
+                    "once that is submitted, the prep carries on by itself"
+                )
             if d.get("pipeline") == "tiles":
                 return (
                     f"{len(d['tiles'])} tiles queued as read_tile tasks"

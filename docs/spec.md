@@ -317,6 +317,7 @@ LLM does the reading.
    - store under `data/photos/`; adding a known photo again restores its stored file if it
      has gone missing
    - HEIC needs `pillow-heif` (optional).
+   - then the privacy screen (below), before anything else is made from the photo.
 2. **Segment from book edges, not shelf boards:**
    - Long straight segments (LSD) on a coarse grid form upright and flat-stack
      blocks. A block is cut where book edges stop (a board), and each block is
@@ -372,6 +373,40 @@ this set, not from guesses. See [vision-eval.md](vision-eval.md).
 
 **Backends:** a learned segmenter can be added behind the `Segmenter` port as an
 extra *(planned)* without changing callers.
+
+### Privacy screen
+
+Shelf photos often show family photos, letters and cards. These are blacked out of a new
+photo before any tile, crop, overview or OCR is made from it (`vision/redact.py`,
+`vision.redact.mode`: `llm`, the default, or `off`).
+
+1. **Preview:** `vision prep` stores the photo, renders a preview of about 768 px
+   (`vision.redact.preview`, roughly 0.8k image tokens) framed by a ruler in full-photo
+   pixels, queues one `redact_photo` task and stops (`pipeline: "redact"`). Frames and
+   cards are easy to pick out at this size, and the task costs a fraction of a tile.
+2. **Find:** a model (`llm.agent_models.redact_photo`, default Sonnet) roughly outlines
+   each personal item as 4 corners with a `kind` (`photo`, `card`, `award`, `document`,
+   `letter`, `screen`, `label`, `other`). Every card counts, shop-bought ones too (they are
+   often signed inside), and so do awards and certificates. It never describes an item;
+   only the kinds are recorded. Books (cover pictures included), shop-bought art and the
+   like are never outlined. Nothing found: the photo is marked screened.
+3. **Refine:** otherwise each item gets a close-up (its box grown by a quarter, at most
+   768 px with its own ruler) and one `redact_refine` task (`llm.agent_models.redact_refine`,
+   default Sonnet) gives each item's exact edges, or drops one that is not personal after
+   all (most often part of a book). A preview is too coarse for tight edges: at 768 px a
+   preview pixel is about 5 photo pixels.
+4. **Apply:** each outline, grown by `vision.redact.margin` (0.25% of the long side, about
+   10 px on a phone photo), is painted solid black into the stored photo, which is
+   overwritten. Only the item is covered, not its surroundings. The preview and close-ups
+   are deleted, and so are any overview, sheets, tiles and review images made before. Then
+   the prep carries on as it was first asked to (classical or tiles); running `vision prep`
+   again returns its result.
+5. **Irreversible:** the instance keeps no unscreened copy. `photos.redaction` records the
+   outlines, so a photo stored again from its source (its file was lost) is painted again
+   before it is written. The source file is the user's and is left alone.
+
+A photo prepared before the screen existed is screened when prepared again with
+`--force`. `photos show` gives each photo's `redaction` (status and counts by kind).
 
 ### LLM tiles
 
@@ -435,7 +470,8 @@ the set scores the classical segmenter and can train a learned one.
 
 Every step that needs reading or judgement is a row in `llm_tasks`, never an inline
 model call.
-- **Task kinds:** `read_regions`, `read_tile` (one tile of a shelf photo, see LLM tiles),
+- **Task kinds:** `redact_photo` and `redact_refine` (a photo's privacy screen: find, then
+  close-ups), `read_regions`, `read_tile` (one tile of a shelf photo, see LLM tiles),
   `review_tiles` (one photo's merged books, checked at the flagged spots),
   `parse_text` (free text → candidates),
   `parse_correction` (answer or correction → operations) and `audit_match`
@@ -667,7 +703,10 @@ Skills are generic procedures. Everything specific to a household comes from dat
 
 **shelf-photo:**
 1. `context`
-2. `vision prep PHOTO --location L`
+2. `vision prep PHOTO --location L`. A new photo first waits for its privacy screen: the
+   session claims the `redact_photo` tasks and gives them to a subagent
+   (`llm.agent_models.redact_photo`, default Sonnet, up to 6 photos each) with the brief
+   `photo-redactor.md`, then runs `vision prep` again.
 3. Classical: read the overview and contact sheets, then `stage add --batch FILE`,
    validated against `schema/cli/stage-add.json`.
 4. Tiles: claim the photo's tiles with `tasks next --kind read_tile --all` and give each

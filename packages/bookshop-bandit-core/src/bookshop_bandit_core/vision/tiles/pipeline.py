@@ -29,7 +29,7 @@ from ...app import App
 from ...errors import UsageError, ValidationError
 from ...ids import uuid7
 from ..barcodes import scan_crop
-from ..pipeline import MANIFEST_VERSION, _crop, _orient, normalise_photo, render_overview
+from ..pipeline import MANIFEST_VERSION, _crop, _orient, render_overview
 from ..ports import RegionGeom
 from . import merge as tmerge
 from . import review
@@ -61,24 +61,24 @@ def _settings(app: App) -> dict[str, Any]:
 
 
 # -- 1. prep ------------------------------------------------------------------------------
-def prep(
+def prep(app: App, photo: Path | str, **kw: Any) -> dict[str, Any]:
+    """`vision prep --pipeline tiles` (vision/pipeline.py), screen included."""
+    from ..pipeline import prep as prep_photo
+
+    return prep_photo(app, photo, pipeline="tiles", **kw)
+
+
+def prep_row(
     app: App,
-    photo: Path | str,
+    row: dict[str, Any],
     *,
-    location: str | None = None,
     audit_id: str | None = None,
     source: str = "cli",
     force: bool = False,
     tags: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Tile a photo and queue its read_tile tasks. Tiles are always queued: nothing else
-    reads them. Re-running returns the same run and tasks unless ``force``."""
-    loc_id = locations.resolve(app, location) if location else None
-    row, _ = normalise_photo(app, Path(photo), source=source, location_id=loc_id)
-    if loc_id and loc_id != row.get("location_id"):
-        with app.write() as db:
-            db.update("photos", {"id": row["id"]}, {"location_id": loc_id})
-        row["location_id"] = loc_id
+    """Tile a stored photo and queue its read_tile tasks. Tiles are always queued: nothing
+    else reads them. Re-running returns the same run and tasks unless ``force``."""
     out_dir = app.data_dir / "vision" / row["id"]
     tiles_dir = out_dir / "tiles"
     meta_path = tiles_dir / "tiles.json"

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookshop-bandit.invalid/schema/llm/redact_photo.json",
+  "title": "redact_photo output",
+  "description": "The personal items seen in a shelf photo's preview, each outlined in full-photo pixels (read off the ruler). Each gets a close-up (a redact_refine task) to fix its outline before it is blacked out for good. An empty list means nothing personal was seen.",
+  "type": "object",
+  "required": ["items"],
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 60,
+      "items": {
+        "type": "object",
+        "required": ["quad", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "quad": {
+            "description": "Rough outline of the item (a close-up follows to fix its edges): 4 corners clockwise from top-left, in full-photo pixels.",
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
+          },
+          "kind": {
+            "description": "What sort of item it is. Never describe its content.",
+            "enum": ["photo", "letter", "card", "award", "document", "screen", "label", "other"]
+          }
+        }
+      }
+    }
+  }
+}

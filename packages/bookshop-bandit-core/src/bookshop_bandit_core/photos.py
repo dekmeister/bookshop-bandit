@@ -93,7 +93,20 @@ def show_photo(app: App, photo_id: str) -> dict[str, Any]:
         "location": locations.path_of(app, p["location_id"]),
         "regions": regions,
         "areas": areas.of_photo(app, photo_id),
+        "redaction": _redaction(p),
     }
+
+
+def _redaction(photo: Any) -> dict[str, Any] | None:
+    """The privacy screen: status, and how many items of each kind were blacked out."""
+    raw = photo["redaction"]
+    if not raw:
+        return None
+    rec = json.loads(raw)
+    kinds: dict[str, int] = {}
+    for i in rec.get("items", []):
+        kinds[i["kind"]] = kinds.get(i["kind"], 0) + 1
+    return {"status": rec.get("status"), "items": len(rec.get("items", [])), "kinds": kinds}
 
 
 def of_copy(app: App, copy_id: str) -> list[dict[str, Any]]:

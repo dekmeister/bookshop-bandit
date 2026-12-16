@@ -25,6 +25,7 @@ from ..errors import UsageError
 from ..ids import uuid7
 from ..plugins import load
 from . import ocr  # noqa: F401 - registers built-in readers and segmenters
+from . import redact
 from .barcodes import best_code, scan_crop, scan_image
 from .ports import RegionGeom
 
@@ -71,6 +72,9 @@ def normalise_photo(
     with Image.open(src) as im:
         taken = _taken_at(im)
         im = ImageOps.exif_transpose(im).convert("RGB")
+        rec = redact.record(existing) if existing else None
+        if rec and rec.get("status") == "done":  # stored again: never without its screen
+            im = redact.paint_pil(im, rec)
         dest = (
             app.root / existing["path"]
             if existing
@@ -271,18 +275,64 @@ def prep(
 ) -> dict[str, Any]:
     """Prepare a photo with the pipeline ``pipeline`` or config ``vision.pipeline``:
     ``classical`` (segmenter, crops and hints for a read_regions task) or ``tiles``
-    (vision/tiles: one read_tile task per tile, always queued)."""
-    pipeline = pipeline or app.config.get("vision.pipeline", "classical")
-    if pipeline == "tiles":
-        from .tiles.pipeline import prep as prep_tiles
+    (vision/tiles: one read_tile task per tile, always queued).
 
-        return prep_tiles(
-            app, photo, location=location, audit_id=audit_id, source=source, force=force, tags=tags
-        )
-    if pipeline != "classical":
+    First the photo is stored. Unless it has been screened (vision/redact.py), the prep stops
+    there and queues a ``redact_photo`` task (``pipeline: "redact"``); applying that task
+    carries on with the rest. A photo prepared before screening existed is screened only
+    with ``force``."""
+    pipeline = pipeline or app.config.get("vision.pipeline", "classical")
+    if pipeline not in ("classical", "tiles"):
         raise UsageError(f"unknown vision pipeline {pipeline!r}: use classical or tiles")
     loc_id = locations.resolve(app, location) if location else None
     row, is_new = normalise_photo(app, Path(photo), source=source, location_id=loc_id)
+    if loc_id and loc_id != row.get("location_id"):
+        with app.write() as db:
+            db.update("photos", {"id": row["id"]}, {"location_id": loc_id})
+        row["location_id"] = loc_id
+    then = {
+        "pipeline": pipeline,
+        "audit_id": audit_id,
+        "queue": queue,
+        "source": source,
+        "use_ocr": use_ocr,
+        "force": force,
+        "tags": tags or [],
+    }
+    if (
+        redact.mode(app) == "llm"
+        and not redact.is_done(app.db.one("SELECT * FROM photos WHERE id = ?", (row["id"],)))
+        and (force or not (app.data_dir / "vision" / row["id"]).exists())
+    ):
+        return redact.request(app, row, then)
+    return _prep_row(app, row, is_new=is_new, **then)
+
+
+def prep_stored(app: App, photo_id: str, **then: Any) -> dict[str, Any]:
+    """Carry on with a stored photo's prep (after its screen): ``then`` as ``prep`` gives it."""
+    row = app.db.one("SELECT * FROM photos WHERE id = ?", (photo_id,))
+    if not row:
+        raise UsageError(f"no photo {photo_id}")
+    return _prep_row(app, dict(row), is_new=False, **then)
+
+
+def _prep_row(
+    app: App,
+    row: dict[str, Any],
+    *,
+    is_new: bool,
+    pipeline: str = "classical",
+    audit_id: str | None = None,
+    queue: bool = False,
+    source: str = "cli",
+    use_ocr: bool = True,
+    force: bool = False,
+    tags: list[str] | None = None,
+) -> dict[str, Any]:
+    if pipeline == "tiles":
+        from .tiles.pipeline import prep_row as prep_tiles
+
+        return prep_tiles(app, row, audit_id=audit_id, source=source, force=force, tags=tags)
     out_dir = app.data_dir / "vision" / row["id"]
     manifest_path = out_dir / "manifest.json"
     if not is_new and manifest_path.exists() and not force:
@@ -291,10 +341,6 @@ def prep(
         if queue:
             result["task_id"] = _queue(app, row, result, audit_id, source, tags)
         return result
-    if loc_id and loc_id != row.get("location_id"):
-        with app.write() as db:
-            db.update("photos", {"id": row["id"]}, {"location_id": loc_id})
-        row["location_id"] = loc_id
     # read the photo before deleting anything, so a failure keeps the old outputs
     image = cv2.imread(str(app.root / row["path"]), cv2.IMREAD_COLOR)
     if image is None:

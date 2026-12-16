@@ -16,12 +16,22 @@ def check(name, data):
 
 def test_context_agent_models(cli, root):
     _, out = cli("context")
-    assert out["agent_models"] == {"read_tile": "haiku", "review_tiles": "sonnet"}
+    assert out["agent_models"] == {
+        "redact_photo": "sonnet",
+        "redact_refine": "sonnet",
+        "read_tile": "haiku",
+        "review_tiles": "sonnet",
+    }
     with open(root / "config.toml", "a") as fh:
         fh.write('[llm.agent_models]\nread_tile = "sonnet"\n')
     _, out = cli("context")
     check("context", out)
-    assert out["agent_models"] == {"read_tile": "sonnet", "review_tiles": "sonnet"}
+    assert out["agent_models"] == {
+        "redact_photo": "sonnet",
+        "redact_refine": "sonnet",
+        "read_tile": "sonnet",
+        "review_tiles": "sonnet",
+    }
 
 
 def test_skill_command_shapes(cli, tmp_path):

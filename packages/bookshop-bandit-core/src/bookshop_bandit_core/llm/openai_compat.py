@@ -35,7 +35,7 @@ SYSTEM = (
 
 # Task input that is bookkeeping for the core, or is sent in another form (images).
 NOT_SENT = frozenset(
-    "instructions image overview sheets manifest patches photo_id run audit_id source tags "
+    "instructions image overview sheets manifest patches photo_id run audit_id source tags then closeups "
     "report_id source_ref".split()
 )
 
@@ -99,10 +99,16 @@ class OpenAICompatProvider:
         data = {k: v for k, v in inp.items() if k not in NOT_SENT and v is not None}
         images: list[tuple[str, str]] = []
         if inp.get("image"):
-            images.append((f"Tile {inp.get('tile', '')}".strip(), inp["image"]))
+            label = f"Tile {inp['tile']}" if inp.get("tile") else "Photo"
+            images.append((label, inp["image"]))
         if inp.get("overview"):
             images.append(("overview", inp["overview"]))
         images += [(f"Contact sheet {n}", p) for n, p in enumerate(inp.get("sheets") or [], 1)]
+        if inp.get("closeups"):
+            data["closeups"] = [
+                {k: v for k, v in c.items() if k != "image"} for c in inp["closeups"]
+            ]
+            images += [(f"Close-up {c['n']}", c["image"]) for c in inp["closeups"]]
         if inp.get("patches"):
             data["patches"] = [{k: v for k, v in p.items() if k != "image"} for p in inp["patches"]]
             images += [(f"Patch {p['name']}", p["image"]) for p in inp["patches"]]

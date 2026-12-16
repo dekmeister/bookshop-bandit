@@ -25,7 +25,10 @@ def make_instance(root: Path, slug: str = "attic", config: str = "") -> Path:
     root.mkdir(parents=True, exist_ok=True)
     shutil.copy(FIXTURES / "books.json", root / "books.json")
     (root / "config.toml").write_text(
-        '[providers]\norder = ["fixture"]\nmin_interval = 0\n' + config, encoding="utf-8"
+        # the privacy screen (vision/redact.py) is off unless a test turns it on
+        '[vision.redact]\nmode = "off"\n\n[providers]\norder = ["fixture"]\nmin_interval = 0\n'
+        + config,
+        encoding="utf-8",
     )
     a = core_instance.init(root, slug)
     a.close()

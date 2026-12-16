@@ -321,6 +321,36 @@ How it was built:
 - **Not measured yet.** The pre-reset copy of the 11-photo run is no longer on disk, so the
   replay evaluation needs a fresh read of the photos.
 
+### Privacy screen (issue #9, 2026-12-17)
+
+Shelf photos show framed family photos, letters and cards. The owner asked for a first pass
+that blacks these out before anything is read, done by a Sonnet agent on a low-resolution
+copy, covering only the item and irreversibly.
+
+- **Its own task, before everything.** `redact_photo` runs before tiling, OCR or any crop,
+  so no tile reader, reviewer or API model ever sees the unscreened photo. Folding it into
+  `read_tile` would have been cheaper but too late: the tiles would already show the items.
+- **Low resolution, then close-ups.** Finding uses a 768 px preview with a ruler in
+  full-photo pixels (about 0.8k image tokens; a tile is about 4.8k): frames and cards are
+  large and easy to see. The first trial (1024 px, outlines straight from the preview, 20 px
+  margin) found every frame but its boxes were loose, and it took a book's cover picture for
+  a photo. So found items get close-ups, where a second pass fixes the edges and can drop
+  false positives. Close-ups cost tokens only for photos that have personal items.
+- **Second trial** (768 px with close-ups, same 11 photos): edges follow the frames, tilted
+  ones included, with less shelf covered; the close-ups dropped four false positives (a
+  book cover, a dust jacket, two shop prints) and a price tag. One standing greeting card
+  was missed, read as a book. Accepted (owner): an occasional missed minor item is better
+  than covering books.
+- **Margin.** With edges from close-ups, outlines grow by 0.25% of the long side (10 px).
+- **Cards, awards and certificates** are always covered (owner, 2026-12-17): shop-bought
+  cards are often signed inside.
+- **Default on** (`vision.redact.mode = "llm"`). Photos prepared earlier are screened only
+  with `--force`, since their tiles and overviews would otherwise be rebuilt unasked.
+- **Batching.** One subagent screens up to 6 previews: starting a subagent costs more than a
+  preview.
+- **Not built:** adding an outline by hand after the screen (a missed item), and screening
+  every earlier photo in one command.
+
 ## M3: publish
 
 - **Nested snapshot.** Works carry their authors, editions, publishers and

@@ -7,9 +7,10 @@ import json
 import httpx
 import pytest
 
-from bookshop_bandit_core import llm, locations, schemas, tasks, vision
+from bookshop_bandit_core import llm, locations, schemas, tasks
 from bookshop_bandit_core.errors import UsageError
 from bookshop_bandit_core.llm.openai_compat import parse_json
+from bookshop_bandit_core.vision import pipeline as vpipeline
 from bookshop_bandit_core.vision.synthetic import make_shelf
 
 BOOK = {"books": [{"title": "Cloud Atlas", "isbn": "9780340822784"}]}
@@ -41,7 +42,8 @@ def endpoint(app, monkeypatch):
         return Endpoint.queue.pop(0)
 
     Endpoint.queue, Endpoint.seen = [], []
-    app.override("http.openrouter", httpx.MockTransport(handle))
+    Endpoint.transport = httpx.MockTransport(handle)
+    app.override("http.openrouter", Endpoint.transport)
     return Endpoint
 
 
@@ -133,7 +135,7 @@ def test_rejected_response_format_falls_back(app, endpoint):
 def test_photo_tiles_then_review_in_one_run(app, endpoint, tmp_path):
     img, _ = make_shelf(seed=1)
     path = tmp_path / "s.jpg"
-    vision.pipeline.cv2.imwrite(str(path), img)
+    vpipeline.cv2.imwrite(str(path), img)
     from bookshop_bandit_core.vision.tiles import pipeline as tiles
 
     prep = tiles.prep(app, path, location="Lounge")
@@ -166,3 +168,36 @@ def test_parse_json_ignores_surrounding_text():
 def test_cli_tasks_run_refuses_interactive(cli):
     code, out = cli("tasks", "run")
     assert code == 2 and "interactive" in out["error"]["message"]
+
+
+def test_photo_screened_then_tiled_in_one_run(root, endpoint, tmp_path):
+    cfg = root / "config.toml"
+    cfg.write_text(cfg.read_text().replace('mode = "off"', 'mode = "llm"'))
+    from bookshop_bandit_core.app import App
+
+    app = App.open(root, actor="test")
+    try:
+        app.override("http.openrouter", endpoint.transport)
+        img, _ = make_shelf(seed=1)
+        path = tmp_path / "s.jpg"
+        vpipeline.cv2.imwrite(str(path), img)
+        res = vpipeline.prep(app, path, location="Lounge", pipeline="tiles")
+        assert res["pipeline"] == "redact"
+        box = [[100, 80], [260, 80], [260, 240], [100, 240]]
+        endpoint.queue = [
+            reply(json.dumps({"items": [{"quad": box, "kind": "card"}]})),
+            reply(json.dumps({"items": [{"n": 1, "quad": box}]})),
+        ] + [reply('{"books": []}')] * 20
+        out = run(app)
+        assert out["failed"] == 0 and out["done"] >= 3  # find, close-ups, then every tile
+        find, refine = endpoint.seen[0], endpoint.seen[1]
+        assert find["model"] == refine["model"] == "anthropic/claude-sonnet-5.5"
+        text = json.dumps(find["messages"])
+        assert '"then"' not in text and str(app.data_dir) not in text
+        assert "Photo" in text and "Tile" not in text
+        text = json.dumps(refine["messages"])
+        assert "Close-up 1" in text and str(app.data_dir) not in text
+        assert sum(p["type"] == "image_url" for p in refine["messages"][1]["content"]) == 1
+        assert endpoint.seen[2]["model"] == "anthropic/claude-haiku-5.5"  # a tile
+    finally:
+        app.close()

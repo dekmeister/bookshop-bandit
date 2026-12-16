@@ -43,7 +43,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_tasks_per_run": 20,
         # Models for the subagents an interactive session starts, per task kind
         # (names its harness knows, e.g. haiku, sonnet, opus).
-        "agent_models": {"read_tile": "haiku", "review_tiles": "sonnet"},
+        "agent_models": {
+            "redact_photo": "sonnet",
+            "redact_refine": "sonnet",
+            "read_tile": "haiku",
+            "review_tiles": "sonnet",
+        },
         # API providers, chosen with llm.provider or `tasks run --provider`. The model is
         # models.<kind>, else model. Keys are secrets: llm.<name>.api_key.
         "providers": {
@@ -51,7 +56,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 "plugin": "openai-compat",
                 "base_url": "https://openrouter.ai/api/v1",
                 "model": "anthropic/claude-haiku-5.5",
-                "models": {"review_tiles": "anthropic/claude-sonnet-5.5"},
+                "models": {
+                    "redact_photo": "anthropic/claude-sonnet-5.5",
+                    "redact_refine": "anthropic/claude-sonnet-5.5",
+                    "review_tiles": "anthropic/claude-sonnet-5.5",
+                },
             },
         },
     },
@@ -60,6 +69,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "ocr": "tesseract",
         "sheet_size": 10,
         "barcode": True,
+        # The privacy screen (vision/redact.py): before anything is cut from a new photo, a
+        # model finds personal items (family photos, letters, cards, certificates) on a small
+        # preview, fixes their edges on close-ups, and they are blacked out of the stored
+        # photo for good. mode: "llm" or "off". preview, closeup: long sides in px.
+        # margin: outlines grow by this fraction of the photo's long side.
+        "redact": {"mode": "llm", "preview": 768, "closeup": 768, "margin": 0.0025},
         # tiles pipeline: rendered tile size and overlap (px), ruler border, and the long
         # side photos are scaled to for tiling (coordinates stay in full-photo pixels).
         # review: auto (a review_tiles task when anything is flagged), always or never;

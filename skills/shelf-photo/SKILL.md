@@ -25,6 +25,9 @@ phrasing, JSON schemas).
 - Batch questions in one numbered list (unless the profile says `questions =
   "inline"`). Accept short answers: `7: 1994`, `12: skip`, `3 hardback`.
 - People never see or type internal IDs. You map their numbers to IDs.
+- Personal items in photos (family photos, letters, cards, documents) are blacked out
+  before anything is read. Don't open a photo, its preview or its tiles yourself before
+  then, and never describe a blacked-out item: report only how many of each kind.
 - Always pass `--json` and check the exit code: `0` ok, `2` usage, `3` staged /
   needs input (normal), `4` not found, `5` network, `6` lock held (retry shortly).
 
@@ -113,6 +116,14 @@ tree and aliases (ask if it is unclear; never invent one).
 ```sh
 bookshop-bandit vision prep PHOTO --location "Site/Room/Case" --json
 ```
+
+If the result has `"pipeline": "redact"`, the photo waits for its privacy screen and
+nothing has been cut from it yet. This prep is quick, so prep every photo you were given
+first, then screen them all together (`redact_photo` in "Doing tasks"). Once a photo's
+screen is submitted, run the same `vision prep` command again: it carries on from the
+screened photo and gives one of the results below. Give the user one line for the
+screens: how many items of each kind were blacked out (`applied.kinds`), never what they
+show. If a photo's `covered` is above 0.25, say so: books may have been covered too.
 
 If the result has `"pipeline": "tiles"`, the photo was cut into overlapping tiles and
 queued as `read_tile` tasks (one per tile): read them as in "Doing tasks" below
@@ -252,6 +263,19 @@ unanswered stays staged for the GUI or a later session. Finish with counts.
 Each task carries everything needed in `task.input` and its output schema in
 `task.schema`.
 
+- `redact_photo`: one photo's privacy screen, on a small preview. Claim them all with
+  `bookshop-bandit tasks next --kind redact_photo --all --json`. Start one subagent for up
+  to 6 of these tasks (the previews are small, so one subagent does several), on the
+  `agent_models.redact_photo` model from the context, with `photo-redactor.md` (in this
+  skill's folder) as its brief, its task IDs and an absolute output folder. These run
+  before any tile, within the limit of 12 subagents. Don't open the previews yourself.
+  Without subagents, follow `photo-redactor.md` yourself. A photo with items found gets a
+  `redact_refine` task (close-ups of the items) that the same subagent does next. The
+  last submit blacks out the items for good, then carries on with the photo's prep: for
+  the tiles pipeline its `read_tile` tasks are queued by then.
+- `redact_refine`: a photo's close-ups, normally done by the subagent that did its
+  `redact_photo`. One left waiting (its subagent failed) goes to a new subagent with
+  `photo-redactor.md`, from step 5.
 - `read_tile`: one tile of a shelf photo; outline and read every book in it. The tiles of
   a photo are independent, so read them in parallel (up to 12 at a time),
   and keep the tile images out of your own context:
