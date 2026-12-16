@@ -344,12 +344,12 @@ copy, covering only the item and irreversibly.
 - **Margin.** With edges from close-ups, outlines grow by 0.25% of the long side (10 px).
 - **Cards, awards and certificates** are always covered (owner, 2026-12-17): shop-bought
   cards are often signed inside.
-- **Default on** (`vision.redact.mode = "llm"`). Photos prepared earlier are screened only
-  with `--force`, since their tiles and overviews would otherwise be rebuilt unasked.
+- **Default on** (`vision.redact.mode = "llm"`). Photos prepared earlier are screened with
+  `vision redact`, which redraws their images in place rather than reading the books again
+  (owner, 2026-12-17: fix the existing photos without rescanning).
 - **Batching.** One subagent screens up to 6 previews: starting a subagent costs more than a
   preview.
-- **Not built:** adding an outline by hand after the screen (a missed item), and screening
-  every earlier photo in one command.
+- **Not built:** adding an outline by hand after the screen (a missed item).
 
 ## M3: publish
 

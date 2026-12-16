@@ -405,8 +405,12 @@ photo before any tile, crop, overview or OCR is made from it (`vision/redact.py`
    outlines, so a photo stored again from its source (its file was lost) is painted again
    before it is written. The source file is the user's and is left alone.
 
-A photo prepared before the screen existed is screened when prepared again with
-`--force`. `photos show` gives each photo's `redaction` (status and counts by kind).
+A photo prepared before the screen existed is screened with `vision redact PHOTO_ID…` or
+`vision redact --all`. Its books are not read again: once the screen is applied, its
+overview, tiles, layout, contact sheets and crops are redrawn in place from the screened
+photo, with the same outlines and file names, and its review images are deleted. A photo
+whose reading is still under way is skipped. (`vision prep --force` also screens it, but
+reads it again.) `photos show` gives each photo's `redaction` (status and counts by kind).
 
 ### LLM tiles
 
@@ -810,7 +814,7 @@ directory. The actor comes from `$BOOKSHOP_BANDIT_ACTOR`, or else the OS user.
 | Entities | `authors\|publishers list\|edit\|merge`, `series list\|edit` |
 | Tags | `tags group add`, `tags value add`, `tags list`, `tag ID group:value`, `untag ID group:value` |
 | Locations | `locations list\|show\|add\|rename\|alias` |
-| Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos outline PHOTO REGION --quad "x,y x,y x,y x,y"` (correct a region's corners; the crop is cut again and the old corners stay in the event log), `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one), `photos area add PHOTO --location L --polygon …`, `photos area remove PHOTO N` |
+| Vision and photos | `vision prep PHOTO [--location L] [--pipeline classical\|tiles]`, `vision redact PHOTO_ID…\|--all` (screen photos prepared before the privacy screen, without reading them again), `vision eval DATASET`, `vision labels PHOTO_ID… --out DIR`, `photos list\|show`, `photos outline PHOTO REGION --quad "x,y x,y x,y x,y"` (correct a region's corners; the crop is cut again and the old corners stay in the event log), `photos locate PHOTO --location L` (sets the photo's location and its open items' that still have the old one), `photos area add PHOTO --location L --polygon …`, `photos area remove PHOTO N` |
 | Staging | `stage add [--batch FILE] [--full]`, `stage list [--group G] [--photo ID] [--status S]`, `stage resolve ID … [--same-copy] [--copy ID]`, `stage confirm ID…` (the `exact`, `moved` or `reshoot` groups), `stage unlink ID`, `stage reject ID`, `stage retry`, `stage recheck [--dry-run] [--photo ID]` |
 | LLM tasks | `tasks list\|next\|show\|retry` (`next` and `show` leave out empty region fields unless `--full`), `tasks submit ID --output FILE [--full]`, `tasks run [--provider N] [--kind K] [--limit N]` |
 | Feeds and reports | `feeds list\|process\|test\|release\|dismiss`, `notify test NAME`, `reports preview\|list\|show` |

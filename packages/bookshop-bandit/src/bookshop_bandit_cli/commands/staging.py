@@ -395,6 +395,25 @@ def register(app: typer.Typer) -> None:
 
         emit(res, text)
 
+    @vis.command("redact")
+    def vision_redact(
+        photo_ids: Optional[list[str]] = typer.Argument(None, help="Photo IDs (photos list)."),
+        all_: bool = typer.Option(False, "--all", help="Every photo not yet screened."),
+    ) -> None:
+        """Screen photos prepared before the privacy screen existed: queue a redact_photo task
+        for each. Their books are not read again; once it is applied, their overview, tiles
+        and crops are redrawn from the screened photo."""
+        from bookshop_bandit_core.vision.redact import screen_existing
+
+        if bool(photo_ids) == all_:
+            raise UsageError("give photo IDs or --all")
+        res = screen_existing(get_app(), None if all_ else photo_ids)
+        emit(
+            res,
+            lambda d: f"{len(d['queued'])} queued as redact_photo tasks, {len(d['skipped'])} skipped"
+            + "".join(f"\n  {s['photo_id']}: {s['reason']}" for s in d["skipped"]),
+        )
+
     @vis.command("labels")
     def vision_labels(
         photo_ids: list[str],

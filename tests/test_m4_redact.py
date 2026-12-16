@@ -211,3 +211,68 @@ def test_cli_shape(root, cli, shelf):
     assert schemas.errors("cli/vision-prep", out) == []
     code, ctx = cli("context")
     assert ctx["agent_models"]["redact_photo"] == "sonnet"
+
+
+def _prepared_before_the_screen(root, shelf, **kw):
+    a = App.open(root, actor="test")
+    res = prep(a, shelf, **kw)
+    a.close()
+    screen_on(root)
+    return res
+
+
+def test_existing_photo_is_screened_and_redrawn_without_reading_it_again(root, shelf):
+    old = _prepared_before_the_screen(root, shelf, use_ocr=False)
+    a = App.open(root, actor="test")
+    try:
+        regions = a.db.all("SELECT id, idx, crop_path FROM photo_regions ORDER BY idx")
+        before_tasks = a.db.scalar("SELECT count(*) FROM llm_tasks")
+        res = redact.screen_existing(a)
+        assert len(res["queued"]) == 1 and res["skipped"] == []
+        assert redact.screen_existing(a)["queued"] == res["queued"]  # the same task while waiting
+        applied = submit(a, res["queued"][0]["task_id"], [ITEM])
+        assert applied["redacted"] == 1 and applied["prep"]["redrawn"] > 0
+        # nothing read again: same regions, same crop files, no new reading tasks
+        assert a.db.all("SELECT id, idx, crop_path FROM photo_regions ORDER BY idx") == regions
+        kinds = [r["kind"] for r in a.db.all("SELECT kind FROM llm_tasks")]
+        assert set(kinds) <= {"redact_photo", "redact_refine"}
+        assert a.db.scalar("SELECT count(*) FROM llm_tasks") == before_tasks + 2
+        # the overview (scaled) and sheets are redrawn from the screened photo
+        ov = cv2.imread(old["overview"])
+        f = ov.shape[1] / stored(a).shape[1]
+        assert ov[int(100 * f) : int(220 * f), int(120 * f) : int(240 * f)].mean() < 30
+        assert all(Path(s).exists() for s in old["sheets"])
+        assert all((a.root / r["crop_path"]).exists() for r in regions)
+        assert redact.screen_existing(a)["skipped"][0]["reason"] == "already screened"
+    finally:
+        a.close()
+
+
+def test_existing_tiles_are_redrawn_once_read(root, shelf):
+    old = _prepared_before_the_screen(root, shelf, pipeline="tiles")
+    a = App.open(root, actor="test")
+    try:
+        res = redact.screen_existing(a)  # its tiles are not read yet
+        assert res["queued"] == [] and "still being read" in res["skipped"][0]["reason"]
+        with a.write() as db:
+            db.conn.execute("UPDATE llm_tasks SET status = 'done' WHERE kind = 'read_tile'")
+        res = redact.screen_existing(a, [old["photo_id"]])
+        submit(a, res["queued"][0]["task_id"], [ITEM])
+        tile = cv2.imread(old["tiles"][0]["image"]).astype(int)
+        pad = a.config.get("vision.tiles.ruler")
+        assert tile[pad + 90 : pad + 230, pad + 110 : pad + 250].max() <= 8
+        assert Path(old["layout"]).exists()
+        assert (Path(old["dir"]) / "tiles" / "tiles.json").exists()
+        assert not a.db.scalar("SELECT count(*) FROM llm_tasks WHERE status != 'done'")
+    finally:
+        a.close()
+
+
+def test_cli_redact_existing(root, cli, shelf):
+    _prepared_before_the_screen(root, shelf, use_ocr=False)
+    code, _ = cli("vision", "redact")
+    assert code == 2  # IDs or --all
+    code, out = cli("vision", "redact", "--all")
+    assert code == 0 and len(out["queued"]) == 1
+    code, _ = cli("vision", "redact", "no-such-photo")
+    assert code == 4

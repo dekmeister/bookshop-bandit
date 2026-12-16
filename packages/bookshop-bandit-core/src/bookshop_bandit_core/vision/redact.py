@@ -206,10 +206,13 @@ def closeups(app: App, payload: dict[str, Any], items: list[dict[str, Any]]) -> 
 
 
 # -- 3. apply ----------------------------------------------------------------------------------
-def apply(app: App, photo_id: str, items: list[dict[str, Any]], *, by: str) -> dict[str, Any]:
+def apply(
+    app: App, photo_id: str, items: list[dict[str, Any]], *, by: str, keep_derived: bool = False
+) -> dict[str, Any]:
     """Paint ``items`` (``quad`` in photo pixels, ``kind``) into the stored photo for good,
-    and delete the preview, close-ups and anything made from the photo before. Painting is
-    idempotent, so applying again (a retried submit) changes nothing more."""
+    and delete the preview, close-ups and anything made from the photo before (unless
+    ``keep_derived``: the caller redraws them). Painting is idempotent, so applying again (a
+    retried submit) changes nothing more."""
     row = app.db.one("SELECT * FROM photos WHERE id = ?", (photo_id,))
     if not row:
         raise NotFound(f"no photo {photo_id}")
@@ -232,7 +235,7 @@ def apply(app: App, photo_id: str, items: list[dict[str, Any]], *, by: str) -> d
         tmp.replace(dest)  # one step: never a moment with neither or a half-written photo
     shutil.rmtree(_work_dir(app, photo_id), ignore_errors=True)
     out_dir = app.data_dir / "vision" / photo_id
-    for name in DERIVED:
+    for name in () if keep_derived else DERIVED:
         p = out_dir / name
         if p.is_dir():
             shutil.rmtree(p)
@@ -268,17 +271,125 @@ def apply(app: App, photo_id: str, items: list[dict[str, Any]], *, by: str) -> d
 
 def _carry_on(app: App, payload: dict[str, Any]) -> dict[str, Any]:
     """The prep the photo was waiting for, from the redacted photo. Only what the caller
-    needs next: the regions and tiles are in ``vision prep`` or ``photos show``."""
+    needs next: the regions and tiles are in ``vision prep`` or ``photos show``. A photo
+    prepared before it was screened (``then.redraw``) is not prepared again: its images are
+    redrawn from the screened photo instead."""
     from .pipeline import prep_stored
 
+    if payload.get("then", {}).get("redraw"):
+        return redraw(app, payload["photo_id"])
     res = prep_stored(app, payload["photo_id"], **payload.get("then", {}))
     keys = ("pipeline", "task_id", "task_ids", "counts", "overview", "reused")
     return {k: res[k] for k in keys if k in res}
 
 
 def _finish(app: App, payload: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
-    done = apply(app, payload["photo_id"], items, by=app.actor or "agent")
+    keep = bool(payload.get("then", {}).get("redraw"))
+    done = apply(app, payload["photo_id"], items, by=app.actor or "agent", keep_derived=keep)
     return {**done, "prep": _carry_on(app, payload)}
+
+
+# -- photos prepared before the screen existed ------------------------------------------------
+OPEN_KINDS = ("read_regions", "read_tile", "review_tiles")
+
+
+def screen_existing(app: App, photo_ids: list[str] | None = None) -> dict[str, Any]:
+    """Queue a screen for photos already prepared (all of them when ``photo_ids`` is None).
+    Their books are not read again: once the screen is applied, the overview, tiles, sheets
+    and crops are redrawn from the screened photo, with the same outlines and file names.
+    A photo whose reading is still under way is skipped until it is done."""
+    if photo_ids is None:
+        rows = app.db.all("SELECT * FROM photos ORDER BY created, id")
+    else:
+        rows = []
+        for pid in photo_ids:
+            r = app.db.one("SELECT * FROM photos WHERE id = ?", (pid,))
+            if not r:
+                raise NotFound(f"no photo {pid}", data={"id": pid})
+            rows.append(r)
+    queued, skipped = [], []
+    for r in rows:
+        rec = record(r) or {}
+        if rec.get("status") == "done":
+            skipped.append({"photo_id": r["id"], "reason": "already screened"})
+            continue
+        if rec.get("status") == "pending":
+            queued.append(
+                {"photo_id": r["id"], "task_id": rec.get("refine_task") or rec["task_id"]}
+            )
+            continue
+        busy = app.db.scalar(
+            f"SELECT count(*) FROM llm_tasks WHERE kind IN ({', '.join('?' * len(OPEN_KINDS))})"
+            " AND status != 'done' AND json_extract(input, '$.photo_id') = ?",
+            (*OPEN_KINDS, r["id"]),
+        )
+        if busy:
+            skipped.append({"photo_id": r["id"], "reason": "its books are still being read"})
+            continue
+        res = request(app, dict(r), {"redraw": True})
+        queued.append({"photo_id": r["id"], "task_id": res["redact_task"]})
+    return {"queued": queued, "skipped": skipped}
+
+
+def redraw(app: App, photo_id: str) -> dict[str, Any]:
+    """Redraw a prepared photo's images from its screened photo, in place: overview, tiles
+    and layout, contact sheets and every region's crop. Review images (only ever for the
+    reviewer) and crops no region uses any more are deleted."""
+    from .pipeline import _crop, _orient, render_overview, render_sheets
+    from .ports import RegionGeom
+    from .tiles.tiling import render_layout
+
+    row = app.db.one("SELECT * FROM photos WHERE id = ?", (photo_id,))
+    out_dir = app.root / row["prep_dir"] if row["prep_dir"] else app.data_dir / "vision" / photo_id
+    image = cv2.imread(str(app.root / row["path"]), cv2.IMREAD_COLOR)
+    if image is None:
+        raise UsageError(f"could not decode {row['path']}")
+    n = 0
+    regions, used = [], set()
+    for r in app.db.all("SELECT * FROM photo_regions WHERE photo_id = ? ORDER BY idx", (photo_id,)):
+        if r["quad"]:
+            quad = np.float32(json.loads(r["quad"]))
+        else:
+            x, y, w, h = json.loads(r["bbox"])
+            quad = np.float32([[x, y], [x + w, y], [x + w, y + h], [x, y + h]])
+        crop = _orient(_crop(image, quad), r["rotation"] or 0)
+        regions.append(
+            RegionGeom(kind=r["kind"], quad=quad, row=0, rotation=r["rotation"] or 0, crop=crop)
+        )
+        if r["crop_path"]:
+            path = app.root / r["crop_path"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(path), crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            used.add(path.resolve())
+            n += 1
+    if (out_dir / "crops").is_dir():
+        for f in (out_dir / "crops").iterdir():
+            if f.resolve() not in used:
+                f.unlink()
+    if (out_dir / "overview.jpg").exists():
+        render_overview(image, regions, out_dir / "overview.jpg")
+        n += 1
+    if (out_dir / "sheets").is_dir():
+        shutil.rmtree(out_dir / "sheets")
+        n += len(
+            render_sheets(regions, out_dir / "sheets", int(app.config.get("vision.sheet_size", 10)))
+        )
+    meta_path = out_dir / "tiles" / "tiles.json"
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text())
+        im = _open(app, row)
+        tiles = [Tile(t["name"], t["x0"], t["y0"], t["x1"], t["y1"]) for t in meta["tiles"]]
+        for t in tiles:
+            render(im, t, meta["scale"], meta["settings"]["pad"]).save(
+                out_dir / "tiles" / f"{t.name}.jpg", quality=92
+            )
+        render_layout(im, tiles, out_dir / "tiles" / "layout.jpg")
+        n += len(tiles) + 1
+    if (out_dir / "review").is_dir():
+        shutil.rmtree(out_dir / "review")
+    with app.write():
+        app.log("photo.redraw", "photo", photo_id, {"images": n})
+    return {"redrawn": n}
 
 
 # -- task hooks: all the work before the write lock (painting, then OCR or tiling is slow).
