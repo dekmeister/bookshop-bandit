@@ -1,7 +1,10 @@
 # Shelf photo (sequence)
 
 A SysML sequence diagram of the `shelf-photo` skill, drawn as a Mermaid sequence
-diagram. The `alt` block shows the two pipelines that `vision prep` can run: `classical`
+diagram. A new photo first goes through the privacy screen (the `opt` block after
+`vision prep`): personal items are found on a small preview, fixed on close-ups and
+blacked out for good before anything else is made from the photo. The `alt` block then
+shows the two pipelines that `vision prep` can run: `classical`
 (the default) and `tiles` (`vision.pipeline = "tiles"`). Prose:
 [spec.md › Skills](../spec.md#skills), [spec.md › Photo pipeline](../spec.md#photo-pipeline).
 Procedure: [skills/shelf-photo/SKILL.md](../../skills/shelf-photo/SKILL.md).
@@ -14,6 +17,7 @@ sequenceDiagram
   actor U as Person
   participant S as Skill session
   participant C as CLI + core
+  participant X as Photo redactor (subagent)
   participant R as Tile readers (subagents)
   participant P as Book providers
 
@@ -33,6 +37,26 @@ sequenceDiagram
 
   S->>C: vision prep PHOTO --location L
   Note over C: apply EXIF orientation, hash (de-duplicates), store under data/photos/
+
+  opt photo not yet screened (vision.redact.mode = llm)
+    Note over C: 768 px preview framed by a ruler, one redact_photo task; nothing else cut yet
+    C-->>S: pipeline redact, task id
+    S->>C: tasks next --kind redact_photo --all
+    C-->>S: task ids only, no images
+    S->>X: photo-redactor.md, task ids (up to 6 photos), output folder
+    X->>C: tasks show ID
+    C-->>X: preview, instructions, schema
+    X->>C: tasks submit ID --output FILE (rough outlines and kinds)
+    opt items found
+      Note over C: a close-up of each item, one redact_refine task
+      X->>C: tasks show REFINE_ID
+      C-->>X: close-ups, rough outlines
+      X->>C: tasks submit REFINE_ID --output FILE (exact edges, or drop)
+    end
+    Note over C: paint the items black into the stored photo for good, delete preview and close-ups, carry on with the prep
+    X-->>S: one line per photo, counts by kind only
+    S->>C: vision prep PHOTO --location L (again: returns the prep's result)
+  end
 
   alt pipeline = classical
     Note over C: segment from book edges, OCR hints, barcodes

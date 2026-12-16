@@ -854,7 +854,7 @@ Each milestone ends in a working, tested slice. Test files are named by mileston
 | M | Scope | State |
 | --- | --- | --- |
 | M1 | Core: schema, migrations, identity, normaliser, locations, providers, catalogue CLI, event log, JSON round trip | Built |
-| M4 | Staging, matching, duplicate rule, task queue and interactive provider, `vision prep`, evaluation set, `shelf-photo` skill; LLM tiles pipeline; linking photo sightings (reshoots, moves, second copies) | Built |
+| M4 | Staging, matching, duplicate rule, task queue and interactive provider, `vision prep`, evaluation set, `shelf-photo` skill; LLM tiles pipeline; privacy screen (`redact_photo`, `redact_refine`, `vision redact`); linking photo sightings (reshoots, moves, second copies) | Built |
 | M3 | Policy, `PublicSnapshot`, JSON publisher, `local`/`rsync` targets, opt-in push, leak test, `instance fork`, merge fixture | Built |
 | M5 | Feed and notifier ports, JMAP, routing, verification, receipts, quarantine and release, numbered reports with replies, `run` timer | Built |
 | M6 | Desktop editor and the CLI parity test | Built |
