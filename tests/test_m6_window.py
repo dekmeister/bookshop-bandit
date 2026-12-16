@@ -16,9 +16,9 @@ pytest.importorskip("PySide6.QtWidgets")
 from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QDragMoveEvent, QDropEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QTreeWidgetItem
+from PySide6.QtWidgets import QApplication, QPushButton, QTreeWidgetItem
 
-from bookshop_bandit_core import catalogue, locations, staging
+from bookshop_bandit_core import catalogue, locations, photos, staging
 from bookshop_bandit_core.app import App
 from bookshop_bandit_core.staging import IngestInput
 from bookshop_bandit_gui.views.widgets import selected_ids, walk
@@ -58,6 +58,7 @@ def window(qt, app, places, root, monkeypatch):
 
     for name in ("confirm", "ask_text", "choose", "edit_form"):  # modal: would hang the test
         monkeypatch.setattr(f"bookshop_bandit_gui.views.widgets.Screen.{name}", unexpected)
+    monkeypatch.setattr("bookshop_bandit_gui.views.review.ReviewScreen.compare", unexpected)
     w = MainWindow(App.open(root, source="gui"))
     w.timer.stop()  # tests call tick() themselves
     w.show()
@@ -572,3 +573,38 @@ def test_an_area_is_drawn_by_clicking_its_corners(app, window, tmp_path, monkeyp
     inside = canvas.mapFromScene(frame.width() * 0.9, frame.height() * 0.1)
     assert canvas.area_at(inside) == area["number"]
     assert canvas.area_at(canvas.mapFromScene(5, frame.height() - 5)) is None
+
+
+def test_comparison_shows_each_book_in_its_surroundings(qt, app, places, tmp_path):
+    import cv2
+
+    from bookshop_bandit_core.vision.pipeline import prep
+    from bookshop_bandit_core.vision.synthetic import make_shelf
+    from bookshop_bandit_gui.presenters.catalogue import Shot
+    from bookshop_bandit_gui.presenters.review import Comparison
+    from bookshop_bandit_gui.views.review import comparison_dialog
+
+    img, _ = make_shelf(seed=1)
+    cv2.imwrite(str(tmp_path / "s.jpg"), img)
+    res = prep(app, tmp_path / "s.jpg", location="Lounge", use_ocr=False)
+    shown = photos.show_photo(app, res["photo_id"])
+    a, b = (
+        Shot(f"book {r['index']}", shown["path"], tuple(map(tuple, r["quad"])))
+        for r in shown["regions"][:2]
+    )
+    ask = Comparison(
+        "Same?", a, [b, Shot("never photographed", "", ())], [True, False], "Another copy"
+    )
+    dialog = comparison_dialog(None, ask)
+    dialog.show()
+    spin(20)
+    this, held, unseen = dialog.panes
+    assert this._pixmap is not None and this.outline.size() == 4 and not this.editable
+    assert held._pixmap is not None and unseen._pixmap is None
+    buttons = {x.text(): x for x in dialog.findChildren(QPushButton)}
+    assert set(buttons) == {"Same copy, seen again", "Another copy", "Decide later"}
+    buttons["Same copy, seen again"].click()
+    assert dialog.result() == 2  # the first of the others
+    dialog = comparison_dialog(None, ask)
+    next(x for x in dialog.findChildren(QPushButton) if x.text() == "Another copy").click()
+    assert dialog.result() == 1

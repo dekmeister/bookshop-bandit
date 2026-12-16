@@ -19,6 +19,8 @@ class FakeView:
         self.text: str | None = None
         self.choice: int | None = 0
         self.form: dict[str, str] | None = None  # merged over the offered values
+        self.comparisons: list[Any] = []
+        self.compared: int | None = None  # the answer to a comparison: see ReviewView.compare
         self.unsaved = False
         self.busy = False
         self.focused = False
@@ -47,6 +49,10 @@ class FakeView:
 
     def choose(self, question: str, options: list[str]) -> int | None:
         return self.choice
+
+    def compare(self, ask: Any) -> int | None:
+        self.comparisons.append(ask)
+        return self.compared
 
     def edit_form(self, title: str, values: dict[str, str]) -> dict[str, str] | None:
         self.forms.append(values)

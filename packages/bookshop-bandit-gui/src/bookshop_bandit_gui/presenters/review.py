@@ -12,6 +12,7 @@ from bookshop_bandit_core.errors import NotFound, UsageError
 from bookshop_bandit_core.isbn import book_url, google_books_url, openlibrary_url
 
 from .base import Presenter, ScreenView, action, navigation
+from .catalogue import Shot
 
 # Fields that may be adjusted on a candidate, and those asked for when entering by hand
 CANDIDATE_FIELDS = ("title", "subtitle", "year", "format", "series", "series_index")
@@ -91,6 +92,18 @@ class CandidateRow:
     any_edition: bool = False  # the ISBNs are of the work's editions, not of one book
 
 
+@dataclass
+class Comparison:
+    """A book beside the held copies it may be, each where it stands on its shelf photo, so
+    that a person can tell whether it is one of them seen again or another copy."""
+
+    question: str
+    this: Shot | None  # the book under review; None: it was not seen on a photo
+    others: list[Shot]  # each copy as last photographed; an empty path: never photographed
+    same: list[bool]  # whether the book may be each of the others, seen again
+    another: str | None = None  # the answer that it is none of them, when that is offered
+
+
 class ReviewView(ScreenView, Protocol):
     def show_queue(
         self, rows: list[QueueRow], current: str | None, *, selected: list[str] = ()
@@ -109,6 +122,9 @@ class ReviewView(ScreenView, Protocol):
     def choose(self, question: str, options: list[str]) -> int | None: ...
 
     def edit_form(self, title: str, values: dict[str, str]) -> dict[str, str] | None: ...
+
+    def compare(self, ask: Comparison) -> int | None:
+        """The number of the other copy it is, -1 for ``another``, None to decide later."""
 
 
 def _read_title(item: dict[str, Any]) -> str:
@@ -166,7 +182,7 @@ def _candidate_row(c: dict[str, Any]) -> CandidateRow:
 
 
 class ReviewPresenter(Presenter):
-    reads = ("stage list", "locations list", "photos show")
+    reads = ("stage list", "locations list", "photos show", "show")
 
     def __init__(self, *args: Any):
         super().__init__(*args)
@@ -290,6 +306,37 @@ class ReviewPresenter(Presenter):
                 )
         return None
 
+    def _comparison(
+        self,
+        item: dict[str, Any],
+        copies: list[tuple[str, str | None]],
+        question: str,
+        another: str | None = None,
+    ) -> Comparison | None:
+        """``copies``: (id, location path) of each held copy the item may be. None when there
+        is no photo to compare."""
+        photo = item["photo"] or {}
+        here = self._context(photo)
+        this = None
+        if here:
+            this = Shot(f"This book, at {item['location'] or 'no location'}", here.path, here.quad)
+        others, same = [], []
+        for n, (copy_id, where) in enumerate(copies, 1):
+            seen = photos.of_copy(self.app, copy_id)
+            label = f"{n}. Held at {where or 'no location'}"
+            if not seen:
+                others.append(Shot(f"{label}: never photographed", "", ()))
+                same.append(this is not None)
+                continue
+            last = seen[0]
+            in_this = any(s["photo_id"] == photo.get("photo_id") for s in seen)
+            label += ": in this photo too" if in_this else f": photographed {last['taken_at'][:10]}"
+            others.append(Shot(label, last["path"], tuple((x, y) for x, y in last["quad"])))
+            same.append(this is not None and not in_this)
+        if this is None and not any(o.path for o in others):
+            return None
+        return Comparison(question, this, others, same, another)
+
     # -- navigation ------------------------------------------------------------------------
     @navigation
     def on_select(self, item_id: str, selected: list[str] | None = None) -> None:
@@ -358,7 +405,7 @@ class ReviewPresenter(Presenter):
             self.view.show_message("This item did not come from a photo.")
 
     # -- decisions ---------------------------------------------------------------------------
-    @action("stage resolve", "--pick", "--location", "--confirm-duplicate")
+    @action("stage resolve", "--pick", "--location", "--confirm-duplicate", "--same-copy", "--copy")
     def on_pick(self, number: int) -> None:
         if self._one() and self._candidate(number):
             self._resolve(pick=number)
@@ -388,14 +435,23 @@ class ReviewPresenter(Presenter):
         copies = staging.seen_again_choices(self.app, item["id"], number)
         n = 0
         if len(copies) > 1:
-            n = self.view.choose(
-                "Which copy is it?", [c["location"] or "no location" for c in copies]
-            )
-        if n is None:
+            pairs = [(c["copy_id"], c["location"]) for c in copies]
+            ask = self._comparison(item, pairs, "Which copy is it?")
+            if ask:
+                n = self.view.compare(ask)
+            else:
+                n = self.view.choose(
+                    "Which copy is it?", [c["location"] or "no location" for c in copies]
+                )
+        if n is None or n < 0:
             return
+        self._seen_again(item, copies[n]["copy_id"])
+
+    def _seen_again(self, item: dict[str, Any], copy_id: str) -> None:
+        """Settle the item as held copy ``copy_id``, photographed again."""
 
         def command(app: App) -> dict[str, Any]:
-            return staging.resolve(app, item["id"], same_copy=True, copy_id=copies[n]["copy_id"])
+            return staging.resolve(app, item["id"], same_copy=True, copy_id=copy_id)
 
         def done(res: dict[str, Any]) -> None:
             where = locations.path_of(
@@ -559,9 +615,23 @@ class ReviewPresenter(Presenter):
                 locations.path_of(self.app, c["location_id"]) or "no location"
                 for c in held.get("copies", [])
             ]
-            where = f" ({', '.join(places)})" if places else ""
-            if self.view.confirm(f"{held['message']}{where}. Add another copy?"):
+            ask = self._comparison(
+                item,
+                [(c["id"], p) for c, p in zip(held.get("copies", []), places)],
+                f"{held['message']}. Is this book one of these, photographed again,"
+                " or another copy?",
+                "Another copy",
+            )
+            if ask is None:  # no photo of either: nothing to compare
+                where = f" ({', '.join(places)})" if places else ""
+                if self.view.confirm(f"{held['message']}{where}. Add another copy?"):
+                    self._resolve(item, **{**answer, "confirm_duplicate": True})
+                return
+            n = self.view.compare(ask)
+            if n == -1:
                 self._resolve(item, **{**answer, "confirm_duplicate": True})
+            elif n is not None:
+                self._seen_again(item, held["copies"][n]["id"])
             return
         self.view.show_message(NEEDS[needs[0]], error=True)
         if needs[0] == "location":

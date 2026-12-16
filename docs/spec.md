@@ -736,7 +736,8 @@ quicker by eye. Guide: [gui.md](gui.md).
   clicking their headers.
 - **Photos:** regions overlaid on the photo, with its location areas. *Draw area*
   outlines one and asks where it is; right-click removes it. On Review, `c` settles a
-  possible duplicate as the same copy seen again.
+  possible duplicate as the same copy seen again. Asking whether a book is a copy
+  already held shows it beside each such copy, in its surroundings on its shelf photo.
 - **Catalogue:** a flat list of works. Selecting one shows the whole book: its work,
   an edition and a copy, each with a switch to the others when there are several,
   and the copy's shelf photos at the three levels. Edit, move, tag, remove, and

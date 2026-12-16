@@ -755,6 +755,75 @@ def test_same_copy_in_review(app, gui, photo, tmp_path):
     assert app.db.scalar("SELECT count(*) FROM copies") == before
 
 
+def _photographed_twice(app):
+    """Piranesi held in the Lounge, as photographed there, and photographed again in Case 2."""
+    from test_m4_areas import PIRANESI, UPPER
+    from test_m4_areas import photo as shot
+
+    first = staging.add_batch(
+        app,
+        {
+            "photo_id": shot(app, "2024-01-01T10:00:00", "Lounge", UPPER),
+            "regions": [{"index": 1, "isbn": PIRANESI}],
+        },
+    )["items"][0]
+    assert first["status"] == "accepted"
+    again = staging.add_batch(
+        app,
+        {
+            "photo_id": shot(app, "2024-02-01T10:00:00", "Case 2", UPPER),
+            "regions": [{"index": 1, "isbn": PIRANESI}],
+        },
+    )["items"][0]
+    assert again["status"] == "staged"
+    return first, again
+
+
+def test_a_possible_duplicate_is_compared_with_the_held_copy(app, gui):
+    first, again = _photographed_twice(app)
+    review, view = open_screen(gui, "review")
+    review.on_select(again["id"])
+    view.compared = None  # decide later: nothing changes
+    review.on_pick(1)
+    (ask,) = view.comparisons
+    assert ask.another == "Another copy" and ask.same == [True]
+    assert ask.this.label == "This book, at Attic/Study/Case 2" and ask.this.quad
+    (held,) = ask.others
+    assert held.label == "1. Held at Attic/Lounge: photographed 2024-01-01" and held.path
+    assert staging.view(app, again["id"])["status"] == "staged"
+    view.compared = 0  # the same copy: it moved
+    review.on_pick(1)
+    assert view.last[0] == "Seen again: 9781526622426, at Attic/Study/Case 2"
+    assert app.db.scalar("SELECT count(*) FROM copies") == 1
+
+
+def test_a_possible_duplicate_can_be_another_copy(app, gui):
+    _first, again = _photographed_twice(app)
+    review, view = open_screen(gui, "review")
+    review.on_select(again["id"])
+    view.compared = -1
+    review.on_pick(1)
+    assert view.comparisons and not view.questions
+    assert app.db.scalar("SELECT count(*) FROM copies") == 2
+
+
+def test_same_copy_compares_the_copies_it_may_be(app, gui):
+    first, again = _photographed_twice(app)
+    other = catalogue.add_isbn(app, "9781526622426", "Lounge", allow_duplicate=True)
+    review, view = open_screen(gui, "review")
+    review.on_select(again["id"])
+    view.compared = 1
+    review.on_same_copy(1)
+    (ask,) = view.comparisons
+    assert ask.question == "Which copy is it?" and ask.another is None
+    assert [o.label for o in ask.others] == [
+        "1. Held at Attic/Lounge: photographed 2024-01-01",
+        "2. Held at Attic/Lounge: never photographed",
+    ]
+    assert ask.others[1].path == "" and ask.same == [True, True]
+    assert staging.view(app, again["id"])["copy_id"] == other["copy_id"]
+
+
 def test_same_copy_of_a_book_still_staged_in_review(app, gui):
     from test_m4_areas import PIRANESI, UPPER
     from test_m4_areas import photo as shot

@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..presenters.review import CandidateRow, ItemView, QueueRow
+from ..presenters.review import CandidateRow, Comparison, ItemView, QueueRow
 from .widgets import (
     CHIP,
     ID,
@@ -319,3 +320,58 @@ class ReviewScreen(Screen):
 
     def focus_location(self) -> None:
         self.place.setFocus()
+
+    def compare(self, ask: Comparison) -> int | None:
+        dialog = comparison_dialog(self, ask)
+        code = dialog.exec()
+        return None if code == QDialog.DialogCode.Rejected else code - 2
+
+
+def comparison_dialog(parent: QWidget | None, ask: Comparison) -> QDialog:
+    """The book and the copies it may be, side by side, each in its surroundings on its shelf
+    photo. Finishes with 2 + the number of the copy picked, 1 for another copy, 0 to cancel."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Same copy or another?")
+    col = QVBoxLayout(dialog)
+    question = QLabel(ask.question)
+    question.setWordWrap(True)
+    col.addWidget(question)
+    row = QHBoxLayout()
+    dialog.panes = []  # for tests
+
+    def column(shot, answer: str | None = None, code: int = 0) -> None:
+        box = QVBoxLayout()
+        label = QLabel(shot.label if shot else "This book was not seen on a photo")
+        label.setWordWrap(True)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        pane = ContextPane("No shelf photo of it")
+        pane.editable = False
+        pane.setMinimumSize(240, 320)
+        pane.show_region((shot.path or None) if shot else None, shot.quad if shot else ())
+        dialog.panes.append(pane)
+        box.addWidget(label)
+        box.addWidget(pane, 1)
+        if answer:
+            button = QPushButton(answer)
+            button.clicked.connect(lambda: dialog.done(code))
+            box.addWidget(button)
+        else:
+            box.addSpacing(QPushButton().sizeHint().height())  # keep the pictures level
+        row.addLayout(box, 1)
+
+    column(ask.this)
+    for n, (shot, same) in enumerate(zip(ask.others, ask.same)):
+        column(shot, "Same copy, seen again" if same else None, n + 2)
+    col.addLayout(row, 1)
+    bar = QHBoxLayout()
+    bar.addStretch(1)
+    if ask.another:
+        another = QPushButton(ask.another)
+        another.clicked.connect(lambda: dialog.done(1))
+        bar.addWidget(another)
+    cancel = QPushButton("Decide later")
+    cancel.clicked.connect(dialog.reject)
+    bar.addWidget(cancel)
+    col.addLayout(bar)
+    dialog.resize(min(320 * (len(ask.others) + 1), 1400), 640)
+    return dialog

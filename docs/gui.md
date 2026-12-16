@@ -51,6 +51,12 @@ A book photographed twice goes where the latest photo shows it, unless you have
 moved it since. For that, the second sighting has to be tied to the first: answer
 the *possible duplicate* with *Same copy (c)* instead of adding another copy.
 
+When a book you add is already held, or `c` could mean more than one held copy, Review
+shows them side by side: the book in its surroundings on this photo, and each held copy
+where it was last photographed. Choose *Same copy, seen again* under the one it is, or
+*Another copy* to add it. A copy already in the same photo cannot be this book again, so
+it has no such button.
+
 ## Match colours and ISBNs
 
 The queue's *Match* column is the best candidate's score: green from 95% (likely
